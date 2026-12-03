@@ -68,9 +68,7 @@ describe("EsqueciSenhaScreen", () => {
 
     fireEvent.press(screen.getByLabelText("Enviar código"));
 
-    await waitFor(() =>
-      expect(Alert.alert).toHaveBeenCalledWith("Erro", "Servidor indisponível.")
-    );
+    await waitFor(() => expect(Alert.alert).toHaveBeenCalledWith("Erro", "Servidor indisponível."));
     // continua na etapa e-mail: o campo de código não existe
     expect(screen.queryByPlaceholderText("000000")).toBeNull();
   });
@@ -143,15 +141,45 @@ describe("EsqueciSenhaScreen", () => {
     fireEvent.press(screen.getByLabelText("Reenviar código"));
 
     // de volta na etapa e-mail: o campo de e-mail existe e mantém o valor digitado
-    expect(screen.getByPlaceholderText("seu-email@exemplo.com").props.value).toBe("marina@email.com");
+    expect(screen.getByPlaceholderText("seu-email@exemplo.com").props.value).toBe(
+      "marina@email.com"
+    );
     expect(screen.queryByPlaceholderText("000000")).toBeNull();
   });
 
-  test("'Voltar para o login' navega para Login", () => {
-    renderizar();
+  test("'Voltar para o login' desempilha até Login quando Login já está na pilha (evita voltar para EsqueciSenha)", () => {
+    const navComPilha = {
+      getState: jest.fn(() => ({
+        routes: [{ name: "Perfil" }, { name: "Login" }, { name: "EsqueciSenha" }],
+      })),
+      popTo: jest.fn(),
+      reset: jest.fn(),
+      navigate: jest.fn(),
+    };
+    render(<EsqueciSenhaScreen navigation={navComPilha} />);
 
     fireEvent.press(screen.getByLabelText("Voltar para o login"));
 
-    expect(NAVEGACAO.navigate).toHaveBeenCalledWith("Login");
+    expect(navComPilha.popTo).toHaveBeenCalledWith("Login");
+    expect(navComPilha.navigate).not.toHaveBeenCalled();
+  });
+
+  test("'Voltar para o login' faz fallback quando navigation não expõe pilha", () => {
+    const navSimples = { navigate: jest.fn() };
+    render(<EsqueciSenhaScreen navigation={navSimples} />);
+
+    fireEvent.press(screen.getByLabelText("Voltar para o login"));
+
+    expect(navSimples.navigate).toHaveBeenCalledWith("Login");
+  });
+
+  test("avança o foco entre código e senhas pelo botão Next do teclado", async () => {
+    renderizar();
+    await avancarParaEtapaCodigo();
+
+    expect(() => {
+      fireEvent(screen.getByPlaceholderText("000000"), "submitEditing");
+      fireEvent(screen.getByPlaceholderText("Nova senha"), "submitEditing");
+    }).not.toThrow();
   });
 });

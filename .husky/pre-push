@@ -1,0 +1,93 @@
+#!/usr/bin/env sh
+
+# Trava de GitFlow no pre-push:
+# 1. Bloqueia push direto na master/main com o Grogu/Yoda de óculos escuros.
+# 2. Impede subir branches fora do padrão de nomenclatura GitFlow.
+#
+# Padrões aceitos:
+# - Branch base de integração: develop
+# - Trabalho: feature/*, bugfix/*, hotfix/*, chore/*, docs/*, refactor/*, test/*, style/*
+# - Release: release/X.Y.Z (ex.: release/1.0.0 ou release/1.0.0-rc.1)
+
+ZERO_SHA="0000000000000000000000000000000000000000"
+VALID_BRANCH_REGEX='^(develop|((feature|bugfix|hotfix|chore|docs|refactor|test|style)/[A-Za-z0-9][A-Za-z0-9.-]*)|(release/[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?))$'
+
+print_yoda_block() {
+  branch_name="$1"
+  G='\033[38;2;126;186;134m'   # Verde Yoda
+  P='\033[38;2;218;154;154m'   # Rosa interior das orelhas
+  K='\033[38;2;35;35;40m'      # Preto/grafite dos óculos e manto
+  W='\033[1;37m'               # Branco brilhante (reflexo e copo de café)
+  B='\033[38;2;196;176;148m'   # Bege da gola fofinha Jedi
+  R='\033[1;31m'               # Vermelho alerta
+  Y='\033[1;33m'               # Amarelo destaque
+  C='\033[36m'                 # Ciano comandos
+  N='\033[0m'                  # Reset
+
+  printf "\n"
+  printf "${G}                    ▄▄████████████▄▄${N}\n"
+  printf "${G}                 ▄█████▀▀      ▀▀█████▄${N}\n"
+  printf "${G}               ▄████▀  ▄▄▄    ▄▄▄  ▀████▄${N}\n"
+  printf "${G}              ████▀   ──▀▄▀▀▀▀▄▀──   ▀████${N}\n"
+  printf "${G}  ▄▄▄▄▄▄▄▄▄▄▄████ ${K}▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄ ${G}████▄▄▄▄▄▄▄▄▄▄▄${N}\n"
+  printf "${G}  ▀██████████████ ${K}█▀${W}░${K}██████▄▄██████${W}░${K}▀█ ${G}██████████████▀${N}\n"
+  printf "${G}   ▀▀████${P}░░░░${G}████ ${K}█${W}░${K}████████████████${W}░${K}█ ${G}████${P}░░░░${G}████▀▀${N}\n"
+  printf "${G}      ▀▀▀████▀███ ${K}▀███████▀  ▀███████▀ ${G}███▀████▀▀▀${N}\n"
+  printf "${G}               ████▄       ▄▄       ▄████${N}\n"
+  printf "${G}                ▀████   ▄▀▀▀▀▀▀▄   ████▀${N}\n"
+  printf "${G}                  ▀▀██▄▀        ▀▄██▀▀${N}\n"
+  printf "${B}               ▄▄▄████████████████████▄▄▄${N}\n"
+  printf "${B}             ▄████░░░░░░░░░░░░░░░░░░░░████▄${N}\n"
+  printf "${B}             ▀████░░░░░░░░░▄▄░░░░░░░░░████▀${N}\n"
+  printf "${B}              ▄████░░░░░░▄▀  ▀▄░░░░░░████▄${N}\n"
+  printf "${K}             ████████▄▄▄█      █▄▄▄████████${N}\n"
+  printf "${K}            ██████████████ ${W}▄▄ ${K}██████████████${N}\n"
+  printf "${K}            █████████████ ${W}████ ${K}█████████████${N}\n"
+  printf "${K}            █████████████${G}▄${W}████${G}▄${K}█████████████${N}\n"
+  printf "\n"
+  printf "  ${R}🛑 PUSH DIRETO NA '%s' BLOQUEADO!${N}\n\n" "$branch_name"
+  printf "  ${Y}Hummm... direto na '%s' subir código você tentou.${N}\n" "$branch_name"
+  printf "  ${Y}Poderes para isso ainda não tem, jovem Padawan. 😎${N}\n\n"
+  printf "  A '%s' é território sagrado de homologação/produção.\n" "$branch_name"
+  printf "  O caminho da Força (GitFlow), seguir, você deve:\n"
+  printf "    1. Crie uma branch:  ${C}git checkout -b feature/<nome>${N}  (ou ${C}hotfix/<nome>${N})\n"
+  printf "    2. Faça o push dela: ${C}git push -u origin <sua-branch>${N}\n"
+  printf "    3. Abra um Pull Request para ${C}develop${N} (ou ${C}master${N} em hotfix)\n\n"
+}
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  # Ignora deleções de branch remota (git push origin --delete ...)
+  if [ "$local_sha" = "$ZERO_SHA" ]; then
+    continue
+  fi
+
+  # Valida apenas pushes de branches (ignora tags em refs/tags/*)
+  case "$remote_ref" in
+    refs/heads/*)
+      branch="${remote_ref#refs/heads/}"
+
+      if [ "$branch" = "master" ] || [ "$branch" = "main" ]; then
+        print_yoda_block "$branch"
+        exit 1
+      fi
+
+      if ! echo "$branch" | grep -Eq "$VALID_BRANCH_REGEX"; then
+        echo "❌ Push bloqueado: a branch '$branch' está fora do padrão GitFlow do projeto."
+        echo ""
+        echo "👉 Use um dos prefixos aceitos:"
+        echo "   • feature/<nome>   (ex.: feature/E4-06-tendencia-simples)"
+        echo "   • bugfix/<nome>    (ex.: bugfix/cobertura-sonar-layout)"
+        echo "   • hotfix/<nome>    (ex.: hotfix/correcao-login)"
+        echo "   • chore/<nome>     (ex.: chore/padronizar-prettier)"
+        echo "   • docs/<nome> · refactor/<nome> · test/<nome> · style/<nome>"
+        echo "   • release/X.Y.Z    (ex.: release/1.0.0)"
+        echo ""
+        echo "💡 Para renomear sua branch local antes de subir:"
+        echo "   git branch -m feature/$branch"
+        exit 1
+      fi
+      ;;
+  esac
+done
+
+exit 0

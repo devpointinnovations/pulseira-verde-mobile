@@ -1,0 +1,12 @@
+branch="$(git symbolic-ref --short HEAD 2>/dev/null || true)"
+
+# Trava de GitFlow: bloqueia commits diretos em develop ou master (exceto merge commits).
+if [ "$branch" = "develop" ] || [ "$branch" = "master" ] || [ "$branch" = "main" ]; then
+  if [ ! -f ".git/MERGE_HEAD" ]; then
+    echo "❌ Commit direto na branch '$branch' bloqueado pelo GitFlow."
+    echo "👉 Crie uma branch (ex.: git checkout -b feature/minha-alteracao) e tente novamente."
+    exit 1
+  fi
+fi
+
+npx lint-staged
