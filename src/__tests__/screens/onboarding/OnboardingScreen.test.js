@@ -11,8 +11,12 @@ import { iniciarGeofencing } from "../../../screens/visitas/service/GeofencingTa
 import { solicitarPermissaoNotificacao } from "../../../services/NotificacaoPermissao";
 import PerfilService from "../../../screens/perfil/service/PerfilService";
 
-jest.mock("../../../screens/visitas/service/GeofencingTaskService", () => ({ iniciarGeofencing: jest.fn() }));
-jest.mock("../../../services/NotificacaoPermissao", () => ({ solicitarPermissaoNotificacao: jest.fn() }));
+jest.mock("../../../screens/visitas/service/GeofencingTaskService", () => ({
+  iniciarGeofencing: jest.fn(),
+}));
+jest.mock("../../../services/NotificacaoPermissao", () => ({
+  solicitarPermissaoNotificacao: jest.fn(),
+}));
 jest.mock("../../../screens/perfil/service/PerfilService", () => ({
   __esModule: true,
   default: { permissaoLocalizacao: jest.fn(), atualizarConsentimento: jest.fn() },
@@ -91,5 +95,49 @@ describe("OnboardingScreen", () => {
 
     await waitFor(() => expect(navigation.goBack).toHaveBeenCalled());
     expect(navigation.reset).not.toHaveBeenCalled();
+  });
+
+  it("permite avançar e voltar entre os slides deslizando horizontalmente", () => {
+    renderizar();
+    const pager = screen.getByTestId("onboarding-pager");
+    const largura = 750; // largura padrão do Dimensions no ambiente Jest
+
+    expect(screen.getByLabelText("Tela 1 de 3")).toBeTruthy();
+    expect(screen.getByText("Continuar")).toBeTruthy();
+
+    fireEvent(pager, "momentumScrollEnd", {
+      nativeEvent: { contentOffset: { x: largura } },
+    });
+    expect(screen.getByLabelText("Tela 2 de 3")).toBeTruthy();
+    expect(screen.getByText("Permitir localização")).toBeTruthy();
+
+    fireEvent(pager, "momentumScrollEnd", {
+      nativeEvent: { contentOffset: { x: largura * 2 } },
+    });
+    expect(screen.getByLabelText("Tela 3 de 3")).toBeTruthy();
+    expect(screen.getByText("Ativar avisos")).toBeTruthy();
+
+    fireEvent(pager, "momentumScrollEnd", {
+      nativeEvent: { contentOffset: { x: 0 } },
+    });
+    expect(screen.getByLabelText("Tela 1 de 3")).toBeTruthy();
+    expect(screen.getByText("Continuar")).toBeTruthy();
+  });
+
+  it("adapta o layout em telas menores mantendo o botão principal acessível", () => {
+    const reactNative = require("react-native");
+    const spy = jest.spyOn(reactNative, "useWindowDimensions").mockReturnValue({
+      width: 360,
+      height: 640,
+      scale: 2,
+      fontScale: 1,
+    });
+    try {
+      renderizar();
+      expect(screen.getByText("Continuar")).toBeTruthy();
+      expect(screen.getByLabelText("Tela 1 de 3")).toBeTruthy();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

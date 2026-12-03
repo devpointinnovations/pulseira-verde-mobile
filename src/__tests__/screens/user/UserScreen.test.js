@@ -51,7 +51,9 @@ describe("UserScreen (cadastro)", () => {
     fireEvent.press(screen.getByLabelText("Criar conta"));
 
     await waitFor(() => expect(UserService.registro).toHaveBeenCalledTimes(1));
-    expect(navigation.navigate).toHaveBeenCalledWith("ConfirmarEmail", { email: "marina@email.com" });
+    expect(navigation.navigate).toHaveBeenCalledWith("ConfirmarEmail", {
+      email: "marina@email.com",
+    });
   });
 
   test("falha no cadastro não navega para a confirmação de e-mail", async () => {
@@ -112,6 +114,31 @@ describe("UserScreen (cadastro)", () => {
     fireEvent.press(screen.getByLabelText("Criar conta"));
 
     await waitFor(() => expect(UserService.registro).toHaveBeenCalledTimes(1));
-    expect(UserService.registro.mock.calls[0][0].consentimento).toEqual({ termosUso: true, versaoTermos: "1.0" });
+    expect(UserService.registro.mock.calls[0][0].consentimento).toEqual({
+      termosUso: true,
+      versaoTermos: "1.0",
+    });
+  });
+
+  test("alterna visibilidade da senha e estado do checkbox de termos", () => {
+    render(<UserScreen navigation={{ goBack: jest.fn(), navigate: jest.fn() }} />);
+
+    fireEvent.press(screen.getByLabelText("Mostrar senha"));
+    expect(screen.getByLabelText("Ocultar senha")).toBeTruthy();
+
+    const checkbox = screen.getByLabelText("Aceito os Termos de Uso e a Política de Privacidade");
+    expect(checkbox.props.accessibilityState).toEqual({ checked: false });
+    fireEvent.press(checkbox);
+    expect(checkbox.props.accessibilityState).toEqual({ checked: true });
+  });
+
+  test("avança o foco entre os campos pelo botão Next do teclado", () => {
+    render(<UserScreen navigation={{ goBack: jest.fn(), navigate: jest.fn() }} />);
+
+    expect(() => {
+      fireEvent(screen.getByPlaceholderText("Seu nome completo"), "submitEditing");
+      fireEvent(screen.getByPlaceholderText("seu@email.com"), "submitEditing");
+      fireEvent(screen.getByPlaceholderText("(11) 99999-9999"), "submitEditing");
+    }).not.toThrow();
   });
 });

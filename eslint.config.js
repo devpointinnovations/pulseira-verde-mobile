@@ -11,6 +11,7 @@
  * pegam defeito de verdade neste código — não estilo.
  */
 const expoConfig = require("eslint-config-expo/flat");
+const prettierConfig = require("eslint-config-prettier");
 
 module.exports = [
   {
@@ -134,4 +135,7 @@ module.exports = [
       "import/namespace": "off",
     },
   },
+
+  // Desativa regras de formatação do ESLint que conflitam com o Prettier (sempre por último).
+  prettierConfig,
 ];
