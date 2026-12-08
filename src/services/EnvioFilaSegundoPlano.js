@@ -4,6 +4,7 @@ import * as TaskManager from "expo-task-manager";
 
 import { tamanhoDaFila } from "../config/filaOffline";
 import { registrarErro } from "../config/monitoramento";
+import { registrarDiagnostico } from "../config/diagnostico";
 import { sincronizar } from "./SincronizacaoOffline";
 
 /**
@@ -33,9 +34,11 @@ export const INTERVALO_ENVIO_EM_MINUTOS = 15;
 /** Uma rodada da tarefa: envia a fila se houver algo nela. */
 export async function executarEnvioDaFila() {
   try {
-    if ((await tamanhoDaFila()) === 0) {
+    const itens = await tamanhoDaFila();
+    if (itens === 0) {
       return BackgroundTask.BackgroundTaskResult.Success;
     }
+    registrarDiagnostico("fila.segundoPlano", { itens });
     await sincronizar();
     return BackgroundTask.BackgroundTaskResult.Success;
   } catch (error) {

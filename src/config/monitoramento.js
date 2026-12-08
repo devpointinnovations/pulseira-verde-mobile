@@ -285,7 +285,21 @@ function ehErroEsperado(erro) {
  * onde veio, para filtrar no painel. Nunca lança: monitorar não pode quebrar o fluxo.
  */
 export function registrarErro(erro, local) {
-  if (!ativo || ehErroEsperado(erro)) {
+  if (!ativo) {
+    return;
+  }
+  // A recusa do Android (serviço em primeiro plano com o app fechado, permissão revogada)
+  // não é defeito do app, mas é ela que deixa o check-in esperando a próxima abertura:
+  // vai uma vez por processo, como aviso (teste de campo de 07/12/2026).
+  if (RECUSAS_DO_SISTEMA.has(erro?.code)) {
+    const chave = `${local}:${erro.code}`;
+    if (!recusasAvisadas.has(chave)) {
+      recusasAvisadas.add(chave);
+      registrarAviso(`Recusa do sistema: ${erro.code}`, local, { codigo: erro.code });
+    }
+    return;
+  }
+  if (ehErroEsperado(erro)) {
     return;
   }
   try {
@@ -295,7 +309,52 @@ export function registrarErro(erro, local) {
   }
 }
 
+/** Cópia de `dados` sem dado pessoal, com a mesma limpeza dos eventos do Sentry. */
+export function limparDados(dados) {
+  return limparValor(dados, 0);
+}
+
+/**
+ * Passo do fluxo (geofencing, sinal, fila) como rastro do Sentry: não gera evento sozinho,
+ * mas vai junto do próximo erro ou aviso, que passa a contar o que aconteceu antes.
+ */
+export function registrarPasso(etapa, dados) {
+  if (!ativo) {
+    return;
+  }
+  try {
+    Sentry.addBreadcrumb({ category: "geofencing", message: etapa, data: dados, level: "info" });
+  } catch {
+    // Monitorar não pode derrubar o app.
+  }
+}
+
+/**
+ * Situação que não é erro de código mas explica um sintoma de campo (check-in confirmado
+ * muito depois da chegada, recusa do sistema). Vai como aviso, com `local` e as tags para
+ * filtrar no painel, e o rastro dos passos anteriores.
+ */
+export function registrarAviso(mensagem, local, tags = {}, extra = {}) {
+  if (!ativo) {
+    return;
+  }
+  try {
+    Sentry.captureMessage(mensagem, {
+      level: "warning",
+      tags: { local, ...tags },
+      extra: limparDados(extra),
+    });
+  } catch {
+    // Monitorar não pode derrubar o app.
+  }
+}
+
+// Recusa do sistema já avisada neste processo: o geofencing tenta de novo a cada leitura e
+// mandaria o mesmo aviso dezenas de vezes.
+const recusasAvisadas = new Set();
+
 /** Só para testes: volta ao estado inicial (desligado). */
 export function _reiniciarParaTeste() {
   ativo = false;
+  recusasAvisadas.clear();
 }

@@ -4,20 +4,41 @@ import {
   AppState,
   Linking,
   ScrollView,
+  Share,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect } from "@react-navigation/native";
-import { Bell, ChevronRight, CircleHelp, Hospital, LogIn, LogOut, MapPin, ShieldCheck, Trash2, UserPlus } from "lucide-react-native";
+import { Activity, Bell, ChevronRight, CircleHelp, Hospital, LogIn, LogOut, MapPin, ShieldCheck, Trash2, UserPlus } from "lucide-react-native";
 import PerfilService from "../service/PerfilService";
 import LoginService from "../../auth/service/LoginService";
 import { useSessao } from "../../../core/stores/sessaoStore";
 import { CSLoadingList } from "../../../components/CSLoading";
 import CSEmptyState from "../../../components/CSEmptyState";
 import { colors } from "../../../theme";
+import { textoDiagnostico } from "../../../config/diagnostico";
 import styles from "./css/PerfilStyle";
+
+/**
+ * Diagnóstico do check-in automático (teste de campo de 07/12/2026): só nos APKs de teste
+ * (dev e homologação). Em produção a linha não aparece; o registro continua no aparelho.
+ */
+export function mostraDiagnostico() {
+  return process.env.EXPO_PUBLIC_AMBIENTE !== "prod";
+}
+
+async function enviarDiagnostico() {
+  try {
+    await Share.share({
+      title: "Diagnóstico do check-in automático",
+      message: await textoDiagnostico(),
+    });
+  } catch {
+    Alert.alert("Diagnóstico", "Não foi possível abrir o compartilhamento agora.");
+  }
+}
 
 /**
  * Tela Perfil → Dados e Privacidade (Épico 05 — E5-01, E5-02, E5-04).
@@ -268,8 +289,17 @@ export default function PerfilScreen({ navigation }) {
                 titulo="Como funciona"
                 subtitulo="Rever a apresentação do app"
                 onPress={() => navigation?.navigate?.("Onboarding")}
-                ultima
+                ultima={!mostraDiagnostico()}
               />
+              {mostraDiagnostico() ? (
+                <LinhaMenu
+                  icone={Activity}
+                  titulo="Diagnóstico do check-in automático"
+                  subtitulo="Enviar o registro de entradas e saídas deste aparelho"
+                  onPress={enviarDiagnostico}
+                  ultima
+                />
+              ) : null}
             </View>
 
             <Text style={styles.secao}>Suas preferências</Text>

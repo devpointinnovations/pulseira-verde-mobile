@@ -60,9 +60,19 @@ const mockDefinirObservador = jest.fn();
 // E8-07: o serviço manda ao crash reporting os erros que antes só iam para o console.
 // Espião no lugar do módulo real, que sem DSN não faz nada e não daria o que conferir.
 const mockRegistrarErro = jest.fn();
+const mockRegistrarAviso = jest.fn();
 jest.mock("../../../config/monitoramento", () => ({
   __esModule: true,
   registrarErro: (...args) => mockRegistrarErro(...args),
+  registrarAviso: (...args) => mockRegistrarAviso(...args),
+}));
+
+// Diagnóstico pelo celular (07/12/2026): espião no lugar do registro local e do logcat.
+const mockRegistrarDiagnostico = jest.fn(() => Promise.resolve());
+jest.mock("../../../config/diagnostico", () => ({
+  __esModule: true,
+  registrarDiagnostico: (...args) => mockRegistrarDiagnostico(...args),
+  segundosDesde: (inicio, agora = Date.now()) => Math.max(0, Math.round((agora - inicio) / 1000)),
 }));
 
 // Os avisos de unidades sobrepostas (E2-04) têm teste próprio; aqui só se confere quando saem.
@@ -340,6 +350,7 @@ describe("confirmação de entrada", () => {
         type: "Point",
         coordinates: [POSICAO_REAL.longitude, POSICAO_REAL.latitude],
       },
+      ocorridoEm: expect.any(String),
     });
   });
 
@@ -781,17 +792,22 @@ describe("falhas e casos de borda", () => {
     });
   });
 
-  it("se o SO recusa o acompanhamento, o timer ainda confirma a entrada", async () => {
+  it("se o SO recusa o acompanhamento, a tarefa do evento ainda confirma a entrada", async () => {
     Location.startLocationUpdatesAsync.mockRejectedValue(new Error("ForegroundServiceStartNotAllowed"));
     VisitaService.checkin.mockResolvedValue({ id: "v1" });
     const { executarTask } = carregarServico();
 
-    await entrar(executarTask);
+    // Sem await: a tarefa fica viva esperando os 2 minutos da RN-01.
+    entrar(executarTask);
     await jest.advanceTimersByTimeAsync(2 * 60 * 1000);
 
     expect(console.warn).toHaveBeenCalledWith(
       "GeofencingTaskService: acompanhamento indisponível",
       "ForegroundServiceStartNotAllowed"
+    );
+    expect(mockRegistrarDiagnostico).toHaveBeenCalledWith(
+      "acompanhamento.recusado",
+      expect.objectContaining({ mensagem: "ForegroundServiceStartNotAllowed" })
     );
     expect(VisitaService.checkin).toHaveBeenCalledTimes(1);
   });
@@ -1672,5 +1688,197 @@ describe("entrada guardada sem internet (teste de campo de 29/10/2026)", () => {
     await jest.advanceTimersByTimeAsync(0);
 
     expect(await lerVisita()).toBeNull();
+  });
+});
+
+describe("horários com o app fechado (RN-01 e RN-03, teste de campo de 07/12/2026)", () => {
+  const REGIAO = { identifier: "hospital-1", latitude: HOSPITAL_LAT, longitude: HOSPITAL_LON };
+  const POSICAO_REAL = { latitude: HOSPITAL_LAT, longitude: HOSPITAL_LON };
+  const ENTROU_EM = Date.parse("2026-12-07T13:00:00.000Z");
+  const MINUTO = 60 * 1000;
+  // O que o Android 12+ devolve quando o serviço em primeiro plano é pedido com o app fechado.
+  const RECUSA_DO_ANDROID = Object.assign(new Error("Foreground service cannot be started"), {
+    code: "ERR_FOREGROUND_SERVICE_START_NOT_ALLOWED",
+  });
+
+  beforeEach(() => {
+    permitirTudo();
+    jest.useFakeTimers();
+    jest.setSystemTime(ENTROU_EM);
+    Location.getCurrentPositionAsync.mockResolvedValue({ coords: POSICAO_REAL });
+    VisitaService.checkin.mockImplementation(async ({ ocorridoEm }) => ({ id: "v1", entrada: ocorridoEm }));
+    VisitaService.checkout.mockResolvedValue({ id: "v1", duracaoMinutos: 40 });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  /** O processo morre: os timers somem, só o que foi salvo em disco sobrevive. */
+  function processoEncerradoAte(instante) {
+    jest.clearAllTimers();
+    jest.setSystemTime(instante);
+  }
+
+  const evento = (eventType) => ({ data: { eventType, region: REGIAO } });
+
+  /** Acompanha a promessa da tarefa: enquanto ela não termina, o Android mantém o job vivo. */
+  function rodarTarefa(executarTask, tipo) {
+    const estado = { terminou: false };
+    executarTask(evento(tipo)).then(() => {
+      estado.terminou = true;
+    });
+    return estado;
+  }
+
+  it("o check-in leva a hora real da entrada, não a hora em que foi confirmado", async () => {
+    const { executarTask } = carregarServico();
+
+    rodarTarefa(executarTask, Location.GeofencingEventType.Enter);
+    await jest.advanceTimersByTimeAsync(2 * MINUTO);
+
+    expect(VisitaService.checkin).toHaveBeenCalledWith(
+      expect.objectContaining({ ocorridoEm: new Date(ENTROU_EM).toISOString() })
+    );
+  });
+
+  it("com o serviço em primeiro plano recusado, a própria tarefa espera os 2 minutos e confirma", async () => {
+    Location.startLocationUpdatesAsync.mockRejectedValue(RECUSA_DO_ANDROID);
+    const { executarTask } = carregarServico();
+
+    const tarefa = rodarTarefa(executarTask, Location.GeofencingEventType.Enter);
+    await jest.advanceTimersByTimeAsync(MINUTO);
+
+    // O job segue vivo esperando a RN-01: se terminasse aqui, o SO poderia matar o processo.
+    expect(tarefa.terminou).toBe(false);
+    expect(VisitaService.checkin).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(MINUTO);
+
+    expect(VisitaService.checkin).toHaveBeenCalledTimes(1);
+    expect(VisitaService.checkin).toHaveBeenCalledWith(
+      expect.objectContaining({ ocorridoEm: new Date(ENTROU_EM).toISOString() })
+    );
+    await jest.advanceTimersByTimeAsync(0);
+    expect(tarefa.terminou).toBe(true);
+  });
+
+  it("confirmada só na abertura do app, 40 minutos depois, a visita começa na entrada", async () => {
+    Location.startLocationUpdatesAsync.mockRejectedValue(RECUSA_DO_ANDROID);
+    const { executarTask } = carregarServico();
+    rodarTarefa(executarTask, Location.GeofencingEventType.Enter);
+    await jest.advanceTimersByTimeAsync(0);
+
+    // O SO mata o processo antes dos 2 minutos; a pessoa só abre o app 40 min depois.
+    processoEncerradoAte(ENTROU_EM + 40 * MINUTO);
+    CatalogoLocal.obterEstabelecimentos.mockResolvedValue([]);
+    await carregarServico().iniciarGeofencing();
+
+    expect(VisitaService.checkin).toHaveBeenCalledTimes(1);
+    expect(VisitaService.checkin).toHaveBeenCalledWith(
+      expect.objectContaining({ ocorridoEm: new Date(ENTROU_EM).toISOString() })
+    );
+  });
+
+  it("confirmada por um processo novo do acompanhamento, a visita começa na entrada", async () => {
+    const { executarTask } = carregarServico();
+    rodarTarefa(executarTask, Location.GeofencingEventType.Enter);
+    await jest.advanceTimersByTimeAsync(0);
+
+    processoEncerradoAte(ENTROU_EM + 2 * MINUTO + 30 * 1000);
+    await carregarServico().executarAcompanhamento({ data: { locations: [] } });
+
+    expect(VisitaService.checkin).toHaveBeenCalledWith(
+      expect.objectContaining({ ocorridoEm: new Date(ENTROU_EM).toISOString() })
+    );
+  });
+
+  it("com o serviço recusado, quem sai antes dos 2 minutos não vira visita", async () => {
+    Location.startLocationUpdatesAsync.mockRejectedValue(RECUSA_DO_ANDROID);
+    const { executarTask } = carregarServico();
+
+    rodarTarefa(executarTask, Location.GeofencingEventType.Enter);
+    await jest.advanceTimersByTimeAsync(MINUTO);
+    rodarTarefa(executarTask, Location.GeofencingEventType.Exit);
+    await jest.advanceTimersByTimeAsync(10 * MINUTO);
+
+    expect(VisitaService.checkin).not.toHaveBeenCalled();
+  });
+
+  it("com o serviço recusado, a tarefa da saída espera os 5 minutos e o checkout leva a hora da saída", async () => {
+    Location.startLocationUpdatesAsync.mockRejectedValue(RECUSA_DO_ANDROID);
+    const { executarTask, sincronizarVisitaAtiva } = carregarServico();
+    await sincronizarVisitaAtiva("v1", new Date(ENTROU_EM).toISOString(), "hospital-1", "GEOFENCE");
+    const saiuEm = ENTROU_EM + 40 * MINUTO;
+    jest.setSystemTime(saiuEm);
+
+    const tarefa = rodarTarefa(executarTask, Location.GeofencingEventType.Exit);
+    await jest.advanceTimersByTimeAsync(5 * MINUTO - 1000);
+
+    expect(tarefa.terminou).toBe(false);
+    expect(VisitaService.checkout).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(VisitaService.checkout).toHaveBeenCalledWith("v1", { ocorridoEm: new Date(saiuEm).toISOString() });
+  });
+
+  it("com o serviço recusado, voltar antes dos 5 minutos cancela o checkout", async () => {
+    Location.startLocationUpdatesAsync.mockRejectedValue(RECUSA_DO_ANDROID);
+    const { executarTask, sincronizarVisitaAtiva } = carregarServico();
+    await sincronizarVisitaAtiva("v1", new Date(ENTROU_EM).toISOString(), "hospital-1", "GEOFENCE");
+
+    rodarTarefa(executarTask, Location.GeofencingEventType.Exit);
+    await jest.advanceTimersByTimeAsync(3 * MINUTO);
+    rodarTarefa(executarTask, Location.GeofencingEventType.Enter);
+    await jest.advanceTimersByTimeAsync(10 * MINUTO);
+
+    expect(VisitaService.checkout).not.toHaveBeenCalled();
+  });
+
+  it("confirmação muito depois da regra vira aviso no Sentry com o gatilho que a confirmou", async () => {
+    Location.startLocationUpdatesAsync.mockRejectedValue(RECUSA_DO_ANDROID);
+    const { executarTask } = carregarServico();
+    rodarTarefa(executarTask, Location.GeofencingEventType.Enter);
+    await jest.advanceTimersByTimeAsync(0);
+
+    processoEncerradoAte(ENTROU_EM + 40 * MINUTO);
+    CatalogoLocal.obterEstabelecimentos.mockResolvedValue([]);
+    await carregarServico().iniciarGeofencing();
+
+    expect(mockRegistrarAviso).toHaveBeenCalledWith(
+      "Confirmação de entrada atrasada (40 min)",
+      "geofencing.entrada",
+      { gatilho: "abertura" },
+      { atrasoSegundos: 2400, toleranciaSegundos: 120 }
+    );
+    expect(mockRegistrarDiagnostico).toHaveBeenCalledWith(
+      "entrada.confirmada",
+      expect.objectContaining({ gatilho: "abertura", atrasoSegundos: 2400 })
+    );
+  });
+
+  it("confirmação no prazo da regra não gera aviso", async () => {
+    const { executarTask } = carregarServico();
+
+    rodarTarefa(executarTask, Location.GeofencingEventType.Enter);
+    await jest.advanceTimersByTimeAsync(2 * MINUTO);
+
+    expect(VisitaService.checkin).toHaveBeenCalledTimes(1);
+    expect(mockRegistrarAviso).not.toHaveBeenCalled();
+  });
+
+  it("a tarefa não espera além do limite do job do Android (8 minutos)", async () => {
+    Location.startLocationUpdatesAsync.mockRejectedValue(RECUSA_DO_ANDROID);
+    // Sem posição nenhuma: a entrada fica sendo adiada a cada minuto.
+    Location.getCurrentPositionAsync.mockRejectedValue(new Error("location unavailable"));
+    Location.getLastKnownPositionAsync.mockResolvedValue(null);
+    const { executarTask } = carregarServico();
+
+    const tarefa = rodarTarefa(executarTask, Location.GeofencingEventType.Enter);
+    await jest.advanceTimersByTimeAsync(8 * MINUTO + 1000);
+
+    expect(tarefa.terminou).toBe(true);
+    expect(VisitaService.checkin).not.toHaveBeenCalled();
   });
 });

@@ -10,8 +10,11 @@ import {
   iniciarMonitoramento,
   limparBreadcrumb,
   limparEvento,
+  limparDados,
   limparTexto,
+  registrarAviso,
   registrarErro,
+  registrarPasso,
   semQueryString,
 } from "../../config/monitoramento";
 import { ApiError } from "../../core/api/apiError";
@@ -398,5 +401,94 @@ describe("limparBreadcrumb (beforeBreadcrumb)", () => {
 
   test("breadcrumb vazio passa igual", () => {
     expect(limparBreadcrumb(undefined)).toBeUndefined();
+  });
+});
+
+describe("avisos e rastro do geofencing (teste de campo de 07/12/2026)", () => {
+  const recusa = Object.assign(new Error("Foreground service cannot be started"), {
+    code: "ERR_FOREGROUND_SERVICE_START_NOT_ALLOWED",
+  });
+
+  test("a recusa do serviço em primeiro plano vai como aviso, uma vez por processo e local", () => {
+    iniciarMonitoramento({ dsn: DSN });
+
+    registrarErro(recusa, "geofencing.acompanhamento");
+    registrarErro(recusa, "geofencing.acompanhamento");
+
+    expect(Sentry.captureException).not.toHaveBeenCalled();
+    expect(Sentry.captureMessage).toHaveBeenCalledTimes(1);
+    expect(Sentry.captureMessage).toHaveBeenCalledWith(
+      "Recusa do sistema: ERR_FOREGROUND_SERVICE_START_NOT_ALLOWED",
+      {
+        level: "warning",
+        tags: { local: "geofencing.acompanhamento", codigo: "ERR_FOREGROUND_SERVICE_START_NOT_ALLOWED" },
+        extra: {},
+      }
+    );
+  });
+
+  test("a mesma recusa em outro local gera outro aviso", () => {
+    iniciarMonitoramento({ dsn: DSN });
+
+    registrarErro(recusa, "geofencing.acompanhamento");
+    registrarErro(recusa, "geofencing.sinalVisita");
+
+    expect(Sentry.captureMessage).toHaveBeenCalledTimes(2);
+  });
+
+  test("sem DSN nada é enviado, nem aviso nem rastro", () => {
+    registrarErro(recusa, "geofencing.acompanhamento");
+    registrarAviso("x", "geofencing.entrada");
+    registrarPasso("entrada.confirmada", { atrasoSegundos: 10 });
+
+    expect(Sentry.captureMessage).not.toHaveBeenCalled();
+    expect(Sentry.addBreadcrumb).not.toHaveBeenCalled();
+  });
+
+  test("o aviso leva as tags para filtrar e o extra sem coordenada", () => {
+    iniciarMonitoramento({ dsn: DSN });
+
+    registrarAviso("Confirmação de entrada atrasada (40 min)", "geofencing.entrada", { gatilho: "abertura" }, {
+      atrasoSegundos: 2400,
+      latitude: -15.9023,
+    });
+
+    expect(Sentry.captureMessage).toHaveBeenCalledWith("Confirmação de entrada atrasada (40 min)", {
+      level: "warning",
+      tags: { local: "geofencing.entrada", gatilho: "abertura" },
+      extra: { atrasoSegundos: 2400, latitude: "[removido]" },
+    });
+  });
+
+  test("o passo vira rastro na categoria geofencing", () => {
+    iniciarMonitoramento({ dsn: DSN });
+
+    registrarPasso("entrada.confirmada", { gatilho: "tarefa", atrasoSegundos: 121 });
+
+    expect(Sentry.addBreadcrumb).toHaveBeenCalledWith({
+      category: "geofencing",
+      message: "entrada.confirmada",
+      data: { gatilho: "tarefa", atrasoSegundos: 121 },
+      level: "info",
+    });
+  });
+
+  test("falha do SDK no aviso ou no rastro não derruba quem chamou", () => {
+    iniciarMonitoramento({ dsn: DSN });
+    Sentry.captureMessage.mockImplementationOnce(() => {
+      throw new Error("SDK indisponível");
+    });
+    Sentry.addBreadcrumb.mockImplementationOnce(() => {
+      throw new Error("SDK indisponível");
+    });
+
+    expect(() => registrarAviso("x", "geofencing.entrada")).not.toThrow();
+    expect(() => registrarPasso("x", {})).not.toThrow();
+  });
+
+  test("limparDados apaga coordenada, e-mail e token", () => {
+    expect(
+      limparDados({ email: "a@b.com", texto: `Bearer ${JWT}`, coords: { latitude: 1 }, atraso: 30 })
+    ).toEqual({ email: "[removido]", texto: "Bearer [token]", coords: "[removido]", atraso: 30 });
   });
 });
