@@ -35,8 +35,8 @@ async function guardar(registro) {
 }
 
 /**
- * Registra um passo. Nunca lança e não precisa ser esperado: diagnosticar não pode atrasar
- * nem quebrar o check-in. Devolve a gravação, para os testes poderem esperá-la.
+ * Registra um passo. Nunca lança e não devolve promessa: diagnosticar não pode atrasar nem
+ * quebrar o check-in. A gravação segue em fila interna; os testes esperam por `aguardarDiagnostico`.
  */
 export function registrarDiagnostico(etapa, dados = {}) {
   try {
@@ -55,6 +55,10 @@ export function registrarDiagnostico(etapa, dados = {}) {
   } catch {
     // Sem diagnóstico, o fluxo segue.
   }
+}
+
+/** Só para os testes: espera as gravações já pedidas. */
+export function aguardarDiagnostico() {
   return gravacao;
 }
 

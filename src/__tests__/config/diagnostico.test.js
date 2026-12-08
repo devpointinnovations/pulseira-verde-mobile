@@ -8,12 +8,19 @@ import {
   CHAVE_DIAGNOSTICO,
   MAX_REGISTROS,
   apagarDiagnostico,
+  aguardarDiagnostico,
   lerDiagnostico,
   registrarDiagnostico,
   segundosDesde,
   textoDiagnostico,
 } from "../../config/diagnostico";
 import { _reiniciarParaTeste, iniciarMonitoramento } from "../../config/monitoramento";
+
+/** Registra e espera a gravação no AsyncStorage, para ler o resultado em seguida. */
+const registrarEsperando = async (etapa, dados) => {
+  registrarDiagnostico(etapa, dados);
+  await aguardarDiagnostico();
+};
 
 describe("diagnóstico do check-in automático", () => {
   beforeEach(() => {
@@ -30,7 +37,7 @@ describe("diagnóstico do check-in automático", () => {
   });
 
   test("guarda o passo com horário, etapa e estado do app", async () => {
-    await registrarDiagnostico("entrada.confirmada", { gatilho: "tarefa", atrasoSegundos: 121 });
+    await registrarEsperando("entrada.confirmada", { gatilho: "tarefa", atrasoSegundos: 121 });
 
     expect(await lerDiagnostico()).toEqual([
       {
@@ -44,7 +51,7 @@ describe("diagnóstico do check-in automático", () => {
   });
 
   test("escreve no logcat com a etiqueta fixa para filtrar no adb", async () => {
-    await registrarDiagnostico("acompanhamento.recusado", {
+    await registrarEsperando("acompanhamento.recusado", {
       codigo: "ERR_FOREGROUND_SERVICE_START_NOT_ALLOWED",
     });
 
@@ -56,7 +63,7 @@ describe("diagnóstico do check-in automático", () => {
   });
 
   test("nunca guarda coordenada nem e-mail", async () => {
-    await registrarDiagnostico("x", {
+    await registrarEsperando("x", {
       latitude: -15.9023,
       email: "a@b.com",
       mensagem: "em -15.902312",
@@ -73,7 +80,7 @@ describe("diagnóstico do check-in automático", () => {
   test("com o Sentry ligado, o passo vira rastro", async () => {
     iniciarMonitoramento({ dsn: "https://chave@o1.ingest.us.sentry.io/2" });
 
-    await registrarDiagnostico("evento.entrada", { pendente: true });
+    await registrarEsperando("evento.entrada", { pendente: true });
 
     expect(Sentry.addBreadcrumb).toHaveBeenCalledWith(
       expect.objectContaining({ category: "geofencing", message: "evento.entrada" })
@@ -87,7 +94,7 @@ describe("diagnóstico do check-in automático", () => {
     }));
     await AsyncStorage.setItem(CHAVE_DIAGNOSTICO, JSON.stringify(antigos));
 
-    await registrarDiagnostico("novo");
+    await registrarEsperando("novo");
 
     const registros = await lerDiagnostico();
     expect(registros).toHaveLength(MAX_REGISTROS);
@@ -96,11 +103,10 @@ describe("diagnóstico do check-in automático", () => {
   });
 
   test("passos simultâneos não se apagam", async () => {
-    await Promise.all([
-      registrarDiagnostico("a"),
-      registrarDiagnostico("b"),
-      registrarDiagnostico("c"),
-    ]);
+    registrarDiagnostico("a");
+    registrarDiagnostico("b");
+    registrarDiagnostico("c");
+    await aguardarDiagnostico();
 
     expect((await lerDiagnostico()).map((r) => r.etapa)).toEqual(["a", "b", "c"]);
   });
@@ -112,8 +118,8 @@ describe("diagnóstico do check-in automático", () => {
   });
 
   test("o texto para envio tem um passo por linha", async () => {
-    await registrarDiagnostico("evento.entrada", { pendente: true });
-    await registrarDiagnostico("entrada.confirmada", { gatilho: "tarefa" });
+    await registrarEsperando("evento.entrada", { pendente: true });
+    await registrarEsperando("entrada.confirmada", { gatilho: "tarefa" });
 
     const texto = await textoDiagnostico();
 
@@ -127,7 +133,7 @@ describe("diagnóstico do check-in automático", () => {
   });
 
   test("apagar limpa o registro", async () => {
-    await registrarDiagnostico("x");
+    await registrarEsperando("x");
     await apagarDiagnostico();
 
     expect(await lerDiagnostico()).toEqual([]);
