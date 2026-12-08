@@ -6,7 +6,7 @@
  * reconhece a mudança quando volta do SO (`AppState`).
  */
 import React from "react";
-import { Alert, AppState, Linking } from "react-native";
+import { Alert, AppState, Linking, Share } from "react-native";
 import { render, fireEvent, screen, waitFor, act } from "@testing-library/react-native";
 import PerfilScreen from "../../../screens/perfil/view/PerfilScreen";
 import PerfilService from "../../../screens/perfil/service/PerfilService";
@@ -15,6 +15,10 @@ import { definirUsuarioDaSessao, sessaoStore } from "../../../core/stores/sessao
 
 jest.mock("../../../screens/perfil/service/PerfilService");
 jest.mock("../../../screens/auth/service/LoginService");
+jest.mock("../../../config/diagnostico", () => ({
+  __esModule: true,
+  textoDiagnostico: jest.fn(async () => "2026-12-07T13:00:00.000Z entrada.confirmada {}"),
+}));
 
 jest.mock("@react-navigation/native", () => ({
   useFocusEffect: (callback) => {
@@ -189,5 +193,56 @@ describe("PerfilScreen (E5-05 — revogação nativa)", () => {
     expect(NAVEGACAO.navigate).toHaveBeenCalledWith("Onboarding");
     expect(NAVEGACAO.navigate).toHaveBeenCalledWith("Notificacoes");
     expect(NAVEGACAO.navigate).toHaveBeenCalledWith("Privacidade");
+  });
+});
+
+describe("PerfilScreen (diagnóstico do check-in automático, 07/12/2026)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(Alert, "alert").mockImplementation(() => {});
+    jest.spyOn(AppState, "addEventListener").mockImplementation(() => ({ remove: jest.fn() }));
+    definirUsuarioDaSessao({ id: "u1", nome: "Marina" });
+    PerfilService.permissaoLocalizacao.mockResolvedValue("granted");
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test("nos APKs de teste, envia o registro de entradas e saídas pelo compartilhamento do sistema", async () => {
+    const compartilhar = jest.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction" });
+    render(<PerfilScreen navigation={NAVEGACAO} />);
+
+    fireEvent.press(await screen.findByText("Diagnóstico do check-in automático"));
+
+    await waitFor(() =>
+      expect(compartilhar).toHaveBeenCalledWith({
+        title: "Diagnóstico do check-in automático",
+        message: "2026-12-07T13:00:00.000Z entrada.confirmada {}",
+      })
+    );
+  });
+
+  test("se o compartilhamento falhar, avisa em vez de quebrar a tela", async () => {
+    jest.spyOn(Share, "share").mockRejectedValue(new Error("indisponível"));
+    render(<PerfilScreen navigation={NAVEGACAO} />);
+
+    fireEvent.press(await screen.findByText("Diagnóstico do check-in automático"));
+
+    await waitFor(() =>
+      expect(Alert.alert).toHaveBeenCalledWith("Diagnóstico", "Não foi possível abrir o compartilhamento agora.")
+    );
+  });
+
+  test("em produção a linha não aparece", async () => {
+    const anterior = process.env.EXPO_PUBLIC_AMBIENTE;
+    process.env.EXPO_PUBLIC_AMBIENTE = "prod";
+    try {
+      render(<PerfilScreen navigation={NAVEGACAO} />);
+      await screen.findByText("Suas preferências");
+      expect(screen.queryByText("Diagnóstico do check-in automático")).toBeNull();
+    } finally {
+      process.env.EXPO_PUBLIC_AMBIENTE = anterior;
+    }
   });
 });

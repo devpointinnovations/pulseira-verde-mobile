@@ -15,7 +15,8 @@ import { haversineMetros } from "../../../utils/distancia";
 import { duracaoMinutosDesde } from "../../../utils/format";
 import { definirObservador, sincronizar } from "../../../services/SincronizacaoOffline";
 import { VALIDADE_MS as VALIDADE_FILA_MS } from "../../../config/filaOffline";
-import { registrarErro } from "../../../config/monitoramento";
+import { registrarAviso, registrarErro } from "../../../config/monitoramento";
+import { registrarDiagnostico, segundosDesde } from "../../../config/diagnostico";
 import { colors } from "../../../theme";
 
 /**
@@ -157,6 +158,19 @@ const LIMITE_NOVA_TENTATIVA_ENTRADA_MS = 30 * 60 * 1000;
 const INTERVALO_NOVA_TENTATIVA_MS = 60 * 1000;
 
 /**
+ * Quanto a tarefa do evento de região pode esperar a RN-01 (2 min) ou a RN-03 (5 min)
+ * quando o acompanhamento não ligou (teste de campo de 07/12/2026). No Android 12+ o
+ * serviço em primeiro plano é recusado com o app fechado; o evento roda num job do
+ * JobScheduler, que fica vivo enquanto a tarefa não termina e é encerrado pelo sistema por
+ * volta dos 10 min. Sem esperar ali, ninguém contava os 2 minutos até a próxima abertura.
+ */
+export const LIMITE_ESPERA_NA_TAREFA_MS = 8 * 60 * 1000;
+
+// Confirmação mais atrasada que isto (além dos 2 min da RN-01 ou dos 5 min da RN-03) vira
+// aviso no Sentry: é o sinal de que o segundo plano não andou e a abertura do app confirmou.
+const ATRASO_PARA_AVISO_MS = 3 * 60 * 1000;
+
+/**
  * Visita provisória: a entrada automática foi confirmada sem internet e espera na fila
  * offline (teste de campo de 29/10/2026, Hospital Regional de Ceilândia). O aparelho a
  * acompanha como uma visita aberta, para a saída também ser vista e guardada com o horário
@@ -257,7 +271,7 @@ const timers = new Set();
 function agendarAvaliacao(ms) {
   const timer = setTimeout(() => {
     timers.delete(timer);
-    processarPendencias().catch(() => {});
+    processarPendencias(Date.now(), "timer").catch(() => {});
   }, ms);
   timers.add(timer);
 }
@@ -302,15 +316,34 @@ async function posicaoAtual() {
 }
 
 /**
+ * Passo de confirmação no diagnóstico e, se a confirmação saiu muito depois da tolerância
+ * da regra, aviso no Sentry com o gatilho que a confirmou (timer, evento, tarefa,
+ * acompanhamento ou abertura do app).
+ */
+function avisarConfirmacao(tipo, desde, tolerancia, gatilho, extra = {}) {
+  const atrasoSegundos = segundosDesde(desde);
+  registrarDiagnostico(`${tipo}.confirmada`, { gatilho, atrasoSegundos, ...extra });
+  if (atrasoSegundos * 1000 > tolerancia + ATRASO_PARA_AVISO_MS) {
+    registrarAviso(
+      `Confirmação de ${tipo} atrasada (${Math.round(atrasoSegundos / 60)} min)`,
+      `geofencing.${tipo}`,
+      { gatilho },
+      { atrasoSegundos, toleranciaSegundos: tolerancia / 1000 }
+    );
+  }
+}
+
+/**
  * Envia o check-in automático. Devolve `true` quando vale tentar de novo (sem posição
  * do aparelho no momento): a pessoa continua dentro da região e não haverá outro Enter.
  * `desde` é o instante (ms) em que a entrada foi vista, para a escolha de unidade registrar
  * a chegada real.
  */
-async function confirmarEntrada(hospitalId, desde = Date.now()) {
+async function confirmarEntrada(hospitalId, desde = Date.now(), gatilho = "desconhecido") {
   const minhaGeracao = geracao;
   const posicao = await posicaoAtual();
   if (!posicao) {
+    registrarDiagnostico("entrada.adiadaSemPosicao", { gatilho, desdeEntradaSegundos: segundosDesde(desde) });
     // eslint-disable-next-line no-console
     console.warn(
       "GeofencingTaskService: entrada adiada — sem posição do aparelho para validar o geofence"
@@ -319,11 +352,15 @@ async function confirmarEntrada(hospitalId, desde = Date.now()) {
   }
 
   try {
+    // A hora em que o app viu a chegada, não a do envio: confirmada depois (2 min, posição
+    // adiada, processo encerrado até a abertura do app), a visita começava na confirmação.
     const resposta = await VisitaService.checkin({
       hospitalId,
       origem: "GEOFENCE",
       posicao,
+      ocorridoEm: new Date(desde).toISOString(),
     });
+    avisarConfirmacao("entrada", desde, TOLERANCIA_ENTRADA_MS, gatilho, { criada: Boolean(resposta?.criado) });
     if (resposta?.id && minhaGeracao === geracao) {
       await alterarEstado((estado) => {
         estado.visita = {
@@ -347,6 +384,12 @@ async function confirmarEntrada(hospitalId, desde = Date.now()) {
     // Aparelho sem internet: o check-in foi para a fila offline (OPS-05) e sai
     // quando a conexão voltar, com o horário real da entrada. Não é falha. A visita
     // provisória mantém o acompanhamento ligado, para a saída não se perder.
+    registrarDiagnostico("entrada.falhou", {
+      gatilho,
+      status: erro?.status ?? null,
+      codigo: erro?.code ?? null,
+      enfileirada: Boolean(erro?.enfileirado),
+    });
     if (erro?.enfileirado) {
       if (minhaGeracao === geracao) {
         await alterarEstado((estado) => {
@@ -386,7 +429,7 @@ async function confirmarEntrada(hospitalId, desde = Date.now()) {
 // `desde` é o instante em que a saída foi vista (Exit do SO ou leitura fora da região):
 // vai ao backend como `ocorridoEm`, para os 5 min de tolerância e o atraso do SO não
 // entrarem no tempo de permanência.
-async function confirmarSaida(hospitalId, desde) {
+async function confirmarSaida(hospitalId, desde, gatilho = "desconhecido") {
   const { visita } = await lerEstado();
   if (!visita || (visita.hospitalId && visita.hospitalId !== hospitalId)) {
     return;
@@ -411,9 +454,18 @@ async function confirmarSaida(hospitalId, desde) {
 
   try {
     const resposta = await VisitaService.checkout(visita.id, { ocorridoEm: saidaEm });
+    avisarConfirmacao("saida", desde, TOLERANCIA_SAIDA_MS, gatilho, {
+      duracaoMinutos: resposta?.duracaoMinutos ?? null,
+    });
     await encerrarLocalmente(resposta?.duracaoMinutos);
     void invalidarVisitaAtiva();
   } catch (erro) {
+    registrarDiagnostico("saida.falhou", {
+      gatilho,
+      status: erro?.status ?? null,
+      codigo: erro?.code ?? null,
+      enfileirada: Boolean(erro?.enfileirado),
+    });
     // Sem internet, o checkout ficou na fila offline (OPS-05) com o horário real
     // da saída: a entrega está garantida, então o app pode encerrar a visita
     // localmente. Insistir aqui só reenfileiraria o mesmo evento.
@@ -536,7 +588,7 @@ definirObservador(tratarEventoDaFila);
  * qualquer um que chegue primeiro. Cada pendência é retirada do estado antes de ser
  * confirmada, então chamadas simultâneas não duplicam o check-in.
  */
-export async function processarPendencias(agora = Date.now()) {
+export async function processarPendencias(agora = Date.now(), gatilho = "desconhecido") {
   const vencidas = await alterarEstado((estado) => {
     // A entrada provisória que a fila não entregou em 24h já saiu dela: não há mais visita.
     const entradaProvisoria = estado.visita?.provisoria ? new Date(estado.visita.entrada).getTime() : null;
@@ -561,11 +613,11 @@ export async function processarPendencias(agora = Date.now()) {
   // anterior antes de abrir a nova. Uma de cada vez, encadeadas: em paralelo, duas saídas
   // leriam o mesmo estado e uma apagaria o que a outra gravou.
   await vencidas.saidas.reduce(
-    (anterior, { hospitalId, desde }) => anterior.then(() => confirmarSaida(hospitalId, desde)),
+    (anterior, { hospitalId, desde }) => anterior.then(() => confirmarSaida(hospitalId, desde, gatilho)),
     Promise.resolve()
   );
   for (const { hospitalId, desde } of vencidas.entradas) {
-    const tentarDeNovo = await confirmarEntrada(hospitalId, desde);
+    const tentarDeNovo = await confirmarEntrada(hospitalId, desde, gatilho);
     if (tentarDeNovo && agora - desde < LIMITE_NOVA_TENTATIVA_ENTRADA_MS) {
       // Volta para a fila com o instante original: a próxima leitura do acompanhamento
       // (≈30 s) ou o timer tenta de novo, até a pessoa sair ou o limite vencer.
@@ -628,6 +680,7 @@ async function ajustarAcompanhamentoEmSerie() {
       });
     }
     if (estado.modo !== modo) {
+      registrarDiagnostico(modo ? "acompanhamento.ligado" : "acompanhamento.desligado", { modo });
       // Já dentro da fila do estado: grava direto, sem passar por `alterarEstado`.
       await gravarEstado({ ...estado, modo });
     }
@@ -636,6 +689,7 @@ async function ajustarAcompanhamentoEmSerie() {
     // pendência — com atraso, mas sem perder o evento, que está salvo no estado.
     // eslint-disable-next-line no-console
     console.warn("GeofencingTaskService: acompanhamento indisponível", erro?.message);
+    registrarDiagnostico("acompanhamento.recusado", { modo, codigo: erro?.code ?? null, mensagem: erro?.message });
     registrarErro(erro, "geofencing.acompanhamento");
   }
 }
@@ -666,10 +720,12 @@ async function registrarEvento(eventType, hospitalId) {
     return null;
   });
 
+  const tipo = eventType === Location.GeofencingEventType.Enter ? "entrada" : "saida";
+  registrarDiagnostico(`evento.${tipo}`, { pendente: Boolean(tolerancia) });
   if (tolerancia) {
     agendarAvaliacao(tolerancia);
   }
-  await processarPendencias(agora);
+  await processarPendencias(agora, "evento");
 }
 
 /**
@@ -696,11 +752,53 @@ export async function enviarFilaOffline(agora = Date.now()) {
   await sincronizar().catch(() => {});
 }
 
+function proximoVencimento({ entradas, saidas }) {
+  const prazos = [
+    ...Object.values(entradas).map((em) => em + TOLERANCIA_ENTRADA_MS),
+    ...Object.values(saidas).map((em) => em + TOLERANCIA_SAIDA_MS),
+  ];
+  return prazos.length > 0 ? Math.min(...prazos) : null;
+}
+
+const esperar = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Sem o acompanhamento ligado, mantém viva a tarefa do evento até a pendência vencer e a
+ * confirma ali mesmo, dentro de `LIMITE_ESPERA_NA_TAREFA_MS`. Uma entrada adiada (sem
+ * posição) é tentada de novo a cada `INTERVALO_NOVA_TENTATIVA_MS` até o limite.
+ */
+export async function esperarPendenciasNaTarefa(inicio = Date.now()) {
+  const limite = inicio + LIMITE_ESPERA_NA_TAREFA_MS;
+  let processou = false;
+  for (;;) {
+    const ligado = await Location.hasStartedLocationUpdatesAsync(ACOMPANHAMENTO_TASK).catch(() => false);
+    const vencimento = ligado ? null : proximoVencimento(await lerEstado());
+    if (vencimento === null) {
+      return;
+    }
+    const agora = Date.now();
+    let espera = Math.max(vencimento - agora, 0);
+    if (espera === 0 && processou) {
+      espera = INTERVALO_NOVA_TENTATIVA_MS;
+    }
+    if (agora + espera > limite) {
+      registrarDiagnostico("tarefa.limiteDeEspera", { pendenteHaSegundos: segundosDesde(vencimento, agora) });
+      return;
+    }
+    registrarDiagnostico("tarefa.esperando", { esperaSegundos: Math.round(espera / 1000) });
+    await esperar(espera);
+    await processarPendencias(Date.now(), "tarefa");
+    processou = true;
+  }
+}
+
 TaskManager.defineTask(GEOFENCING_TASK, async ({ data, error }) => {
   if (error) {
+    registrarDiagnostico("evento.erroDoSistema", { mensagem: error?.message });
     return;
   }
   await tratarEventoDeRegiao(data);
+  await esperarPendenciasNaTarefa();
   await enviarFilaOffline();
 });
 
@@ -758,7 +856,9 @@ export async function enviarSinalDaVisita(locations, agora = Date.now()) {
 
   try {
     await VisitaService.heartbeat(reserva.visitaId, posicao);
+    registrarDiagnostico("sinal.enviado", { comPosicao: Boolean(posicao) });
   } catch (error) {
+    registrarDiagnostico("sinal.falhou", { status: error?.status ?? null, codigo: error?.code ?? null });
     if (error?.status === 404 || error?.status === 409) {
       // A visita já não está aberta no servidor (checkout em outro aparelho, expiração):
       // esquecê-la aqui desliga o acompanhamento e a notificação fixa.
@@ -869,7 +969,7 @@ TaskManager.defineTask(ACOMPANHAMENTO_TASK, async ({ data, error }) => {
   }
   try {
     await conferirPosicaoDaVisita(data?.locations);
-    await processarPendencias();
+    await processarPendencias(Date.now(), "acompanhamento");
     await enviarSinalDaVisita(data?.locations);
   } catch {
     // A próxima leitura tenta de novo.
@@ -984,10 +1084,11 @@ async function garantirPermissoes(interativo) {
 export async function iniciarGeofencing({ interativo = true } = {}) {
   const minhaGeracao = geracao;
   if (!(await garantirPermissoes(interativo))) {
+    registrarDiagnostico("geofencing.semPermissao", { interativo });
     return;
   }
 
-  await processarPendencias();
+  await processarPendencias(Date.now(), "abertura");
 
   let posicaoInicial;
   try {
@@ -1063,6 +1164,7 @@ export async function iniciarGeofencing({ interativo = true } = {}) {
     return;
   }
 
+  registrarDiagnostico("geofencing.iniciado", { interativo, regioes: regioes.length, semLista: lista === null });
   await Location.startGeofencingAsync(GEOFENCING_TASK, [
     ...regioes.map(({ distancia: _distancia, ...regiao }) => regiao),
     {
