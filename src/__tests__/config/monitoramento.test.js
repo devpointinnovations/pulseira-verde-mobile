@@ -59,6 +59,11 @@ describe("iniciarMonitoramento", () => {
     expect(opcoes).not.toHaveProperty("release");
   });
 
+  test("guarda 100 migalhas, para o rastro do geofencing caber antes do erro", () => {
+    iniciarMonitoramento({ dsn: DSN });
+    expect(Sentry.init.mock.calls[0][0].maxBreadcrumbs).toBe(100);
+  });
+
   test("sem ambiente informado marca como dev", () => {
     iniciarMonitoramento({ dsn: DSN, ambiente: undefined });
     expect(Sentry.init.mock.calls[0][0].environment).toBe("dev");
@@ -143,6 +148,47 @@ describe("registrarErro", () => {
     expect(Sentry.captureException).toHaveBeenCalledWith(erro, undefined);
   });
 
+  test("contexto vai como extra só com etapa, status, código e idade do evento", () => {
+    iniciarMonitoramento({ dsn: DSN });
+    const erro = new Error("x");
+
+    registrarErro(erro, "geofencing.entrada", {
+      etapa: "entrada",
+      status: 409,
+      codigo: "JA_ABERTA",
+      idadeSegundos: 120,
+      hospitalId: "hosp-1",
+      latitude: -23.5505,
+    });
+
+    expect(Sentry.captureException).toHaveBeenCalledWith(erro, {
+      tags: { local: "geofencing.entrada" },
+      extra: { etapa: "entrada", status: 409, codigo: "JA_ABERTA", idadeSegundos: 120 },
+    });
+  });
+
+  test("contexto sem campo permitido não manda extra", () => {
+    iniciarMonitoramento({ dsn: DSN });
+    const erro = new Error("x");
+
+    registrarErro(erro, "geofencing.saida", { hospitalId: "hosp-1" });
+
+    expect(Sentry.captureException).toHaveBeenCalledWith(erro, {
+      tags: { local: "geofencing.saida" },
+    });
+  });
+
+  test("contexto também vai sem local, só como extra", () => {
+    iniciarMonitoramento({ dsn: DSN });
+    const erro = new Error("x");
+
+    registrarErro(erro, undefined, { etapa: "saida", status: null });
+
+    expect(Sentry.captureException).toHaveBeenCalledWith(erro, {
+      extra: { etapa: "saida", status: null },
+    });
+  });
+
   test("400 com campo reprovado é payload montado errado pelo app e é enviado", () => {
     iniciarMonitoramento({ dsn: DSN });
     const erro = new ApiError("Requisição inválida", 400, {
@@ -180,9 +226,14 @@ describe("registrarErro", () => {
     ["404 de hospital que saiu do catálogo", new ApiError("Não encontrado", 404)],
     ["409 de visita já aberta", new ApiError("Conflito", 409, { code: "CONFLITO" })],
     ["429 do limite de requisições", new ApiError("Limite", 429, { code: "LIMITE_EXCEDIDO" })],
-    ["serviço em primeiro plano com o app em segundo plano (Android 12+)",
-      recusaDoSistema("ERR_FOREGROUND_SERVICE_START_NOT_ALLOWED")],
-    ["localização em segundo plano revogada", recusaDoSistema("ERR_LOCATION_BACKGROUND_UNAUTHORIZED")],
+    [
+      "serviço em primeiro plano com o app em segundo plano (Android 12+)",
+      recusaDoSistema("ERR_FOREGROUND_SERVICE_START_NOT_ALLOWED"),
+    ],
+    [
+      "localização em segundo plano revogada",
+      recusaDoSistema("ERR_LOCATION_BACKGROUND_UNAUTHORIZED"),
+    ],
     ["localização revogada", recusaDoSistema("ERR_LOCATION_UNAUTHORIZED")],
     ["vazio", null],
   ])("não envia erro esperado: %s", (_nome, erro) => {
@@ -228,7 +279,9 @@ describe("limparTexto e semQueryString", () => {
   });
 
   test("tira query string e fragmento da URL", () => {
-    expect(semQueryString("https://api/hospitais?lat=-15.79&lng=-47.88")).toBe("https://api/hospitais");
+    expect(semQueryString("https://api/hospitais?lat=-15.79&lng=-47.88")).toBe(
+      "https://api/hospitais"
+    );
     expect(semQueryString("https://api/ajuda#secao")).toBe("https://api/ajuda");
     expect(semQueryString("https://api/visitas/ativas")).toBe("https://api/visitas/ativas");
   });
@@ -251,7 +304,9 @@ describe("limparEvento (beforeSend)", () => {
         {
           type: "Error",
           value: `Posição -15.7942287 recusada para ${JWT}`,
-          stacktrace: { frames: [{ filename: "app:///index.android.bundle", lineno: 12, colno: 3 }] },
+          stacktrace: {
+            frames: [{ filename: "app:///index.android.bundle", lineno: 12, colno: 3 }],
+          },
         },
       ],
     },
@@ -272,7 +327,9 @@ describe("limparEvento (beforeSend)", () => {
   });
 
   test("usuário sem id não vira um objeto vazio", () => {
-    expect(limparEvento({ message: "x", user: { ip_address: "200.1.2.3" } })).not.toHaveProperty("user");
+    expect(limparEvento({ message: "x", user: { ip_address: "200.1.2.3" } })).not.toHaveProperty(
+      "user"
+    );
   });
 
   test("coordenada guardada como número em campo de outro nome também sai", () => {
@@ -290,7 +347,11 @@ describe("limparEvento (beforeSend)", () => {
       contexts: { device: { memory_size: 4096, screen_density: 2.625, battery_level: 87.5 } },
     });
     expect(limpo.timestamp).toBe(1730000000.1234);
-    expect(limpo.contexts.device).toEqual({ memory_size: 4096, screen_density: 2.625, battery_level: 87.5 });
+    expect(limpo.contexts.device).toEqual({
+      memory_size: 4096,
+      screen_density: 2.625,
+      battery_level: 87.5,
+    });
   });
 
   test("da requisição sobram só método e rota", () => {
@@ -331,20 +392,37 @@ describe("limparEvento (beforeSend)", () => {
 
   test("apaga nome e telefone com os nomes de campo que o app usa (cadastro, perfil)", () => {
     const { extra } = limparEvento({
-      extra: { usuario: { fullName: "Maria Souza", phone: "61999990000", celular: "61988880000", id: 7 } },
+      extra: {
+        usuario: { fullName: "Maria Souza", phone: "61999990000", celular: "61988880000", id: 7 },
+      },
     });
-    expect(extra.usuario).toEqual({ fullName: "[removido]", phone: "[removido]", celular: "[removido]", id: 7 });
+    expect(extra.usuario).toEqual({
+      fullName: "[removido]",
+      phone: "[removido]",
+      celular: "[removido]",
+      id: 7,
+    });
   });
 
   test("query de URL guardada à parte (breadcrumb de rede) é apagada", () => {
     const { extra } = limparEvento({
-      extra: { "http.query": "latitude=-15.92&longitude=-48.05", "http.fragment": "x", "http.method": "GET" },
+      extra: {
+        "http.query": "latitude=-15.92&longitude=-48.05",
+        "http.fragment": "x",
+        "http.method": "GET",
+      },
     });
-    expect(extra).toEqual({ "http.query": "[removido]", "http.fragment": "[removido]", "http.method": "GET" });
+    expect(extra).toEqual({
+      "http.query": "[removido]",
+      "http.fragment": "[removido]",
+      "http.method": "GET",
+    });
   });
 
   test("campo url que não é texto é limpo por dentro", () => {
-    const { extra } = limparEvento({ extra: { url: { href: "https://api/x", token: "abc", lat: -23.5505 } } });
+    const { extra } = limparEvento({
+      extra: { url: { href: "https://api/x", token: "abc", lat: -23.5505 } },
+    });
     expect(extra.url).toEqual({ href: "https://api/x", token: "[removido]", lat: "[removido]" });
   });
 
@@ -421,7 +499,10 @@ describe("avisos e rastro do geofencing (teste de campo de 07/12/2026)", () => {
       "Recusa do sistema: ERR_FOREGROUND_SERVICE_START_NOT_ALLOWED",
       {
         level: "warning",
-        tags: { local: "geofencing.acompanhamento", codigo: "ERR_FOREGROUND_SERVICE_START_NOT_ALLOWED" },
+        tags: {
+          local: "geofencing.acompanhamento",
+          codigo: "ERR_FOREGROUND_SERVICE_START_NOT_ALLOWED",
+        },
         extra: {},
       }
     );
@@ -448,10 +529,15 @@ describe("avisos e rastro do geofencing (teste de campo de 07/12/2026)", () => {
   test("o aviso leva as tags para filtrar e o extra sem coordenada", () => {
     iniciarMonitoramento({ dsn: DSN });
 
-    registrarAviso("Confirmação de entrada atrasada (40 min)", "geofencing.entrada", { gatilho: "abertura" }, {
-      atrasoSegundos: 2400,
-      latitude: -15.9023,
-    });
+    registrarAviso(
+      "Confirmação de entrada atrasada (40 min)",
+      "geofencing.entrada",
+      { gatilho: "abertura" },
+      {
+        atrasoSegundos: 2400,
+        latitude: -15.9023,
+      }
+    );
 
     expect(Sentry.captureMessage).toHaveBeenCalledWith("Confirmação de entrada atrasada (40 min)", {
       level: "warning",

@@ -102,8 +102,7 @@ function carregarServico() {
   jest.isolateModules(() => {
     servico = require("../../../screens/visitas/service/GeofencingTaskService");
   });
-  const task = (nome) =>
-    TaskManager.defineTask.mock.calls.filter(([n]) => n === nome).at(-1)[1];
+  const task = (nome) => TaskManager.defineTask.mock.calls.filter(([n]) => n === nome).at(-1)[1];
   return {
     ...servico,
     executarTask: task(servico.GEOFENCING_TASK),
@@ -147,7 +146,11 @@ describe("regiões monitoradas", () => {
   beforeEach(permitirTudo);
 
   it("usa o raio de cada hospital, com piso de 100 m para o disparo nativo", async () => {
-    CatalogoLocal.obterEstabelecimentos.mockResolvedValue([hospital("ubs", 75), hospital("upa", 100), hospital("hospital", 150)]);
+    CatalogoLocal.obterEstabelecimentos.mockResolvedValue([
+      hospital("ubs", 75),
+      hospital("upa", 100),
+      hospital("hospital", 150),
+    ]);
     const { iniciarGeofencing } = carregarServico();
 
     await iniciarGeofencing();
@@ -157,7 +160,10 @@ describe("regiões monitoradas", () => {
   });
 
   it("cai no piso quando o hospital não informa raio", async () => {
-    CatalogoLocal.obterEstabelecimentos.mockResolvedValue([hospital("sem-raio", undefined), hospital("raio-invalido", 0)]);
+    CatalogoLocal.obterEstabelecimentos.mockResolvedValue([
+      hospital("sem-raio", undefined),
+      hospital("raio-invalido", 0),
+    ]);
     const { iniciarGeofencing } = carregarServico();
 
     await iniciarGeofencing();
@@ -167,7 +173,10 @@ describe("regiões monitoradas", () => {
   });
 
   it("não monitora nada sem permissão de background", async () => {
-    Location.getBackgroundPermissionsAsync.mockResolvedValue({ status: "denied", canAskAgain: true });
+    Location.getBackgroundPermissionsAsync.mockResolvedValue({
+      status: "denied",
+      canAskAgain: true,
+    });
     Location.requestBackgroundPermissionsAsync.mockResolvedValue({ status: "denied" });
     jest.spyOn(Alert, "alert").mockImplementation((_t, _m, botoes) => botoes[1].onPress());
     const { iniciarGeofencing } = carregarServico();
@@ -177,8 +186,11 @@ describe("regiões monitoradas", () => {
     expect(Location.startGeofencingAsync).not.toHaveBeenCalled();
   });
 
-  it("explica o uso da localização antes de pedir a permissão \"o tempo todo\"", async () => {
-    Location.getBackgroundPermissionsAsync.mockResolvedValue({ status: "denied", canAskAgain: true });
+  it('explica o uso da localização antes de pedir a permissão "o tempo todo"', async () => {
+    Location.getBackgroundPermissionsAsync.mockResolvedValue({
+      status: "denied",
+      canAskAgain: true,
+    });
     CatalogoLocal.obterEstabelecimentos.mockResolvedValue([hospital("h1", 150)]);
     const alerta = jest
       .spyOn(Alert, "alert")
@@ -204,14 +216,17 @@ describe("regiões monitoradas", () => {
     expect(texto).toMatch(/"Permitir o tempo todo"/);
   });
 
-  it("no iOS a divulgação aponta a opção \"Sempre\"", () => {
+  it('no iOS a divulgação aponta a opção "Sempre"', () => {
     const { textoDivulgacaoLocalizacao } = carregarServico();
 
     expect(textoDivulgacaoLocalizacao("ios")).toMatch(/"Sempre" no próximo aviso/);
   });
 
   it("não pede de novo logo depois de o usuário dispensar a explicação", async () => {
-    Location.getBackgroundPermissionsAsync.mockResolvedValue({ status: "denied", canAskAgain: true });
+    Location.getBackgroundPermissionsAsync.mockResolvedValue({
+      status: "denied",
+      canAskAgain: true,
+    });
     const alerta = jest
       .spyOn(Alert, "alert")
       .mockImplementation((_t, _m, botoes) => botoes[0].onPress());
@@ -226,7 +241,10 @@ describe("regiões monitoradas", () => {
   });
 
   it("não insiste quando o sistema já não deixa pedir de novo", async () => {
-    Location.getBackgroundPermissionsAsync.mockResolvedValue({ status: "denied", canAskAgain: false });
+    Location.getBackgroundPermissionsAsync.mockResolvedValue({
+      status: "denied",
+      canAskAgain: false,
+    });
     const alerta = jest.spyOn(Alert, "alert");
     const { iniciarGeofencing } = carregarServico();
 
@@ -269,7 +287,10 @@ describe("regiões monitoradas", () => {
     CatalogoLocal.obterEstabelecimentos.mockResolvedValue([
       hospital("perto", 150),
       // ~5,5 km ao norte: fora da busca, mesmo sendo o único outro do catálogo.
-      { ...hospital("longe", 150), localizacao: { latitude: HOSPITAL_LAT + 0.05, longitude: HOSPITAL_LON } },
+      {
+        ...hospital("longe", 150),
+        localizacao: { latitude: HOSPITAL_LAT + 0.05, longitude: HOSPITAL_LON },
+      },
     ]);
     const { iniciarGeofencing } = carregarServico();
 
@@ -285,7 +306,10 @@ describe("regiões monitoradas", () => {
     const { executarTask, REGIAO_RECALCULO } = carregarServico();
 
     await executarTask({
-      data: { eventType: Location.GeofencingEventType.Exit, region: { identifier: REGIAO_RECALCULO } },
+      data: {
+        eventType: Location.GeofencingEventType.Exit,
+        region: { identifier: REGIAO_RECALCULO },
+      },
     });
 
     expect(CatalogoLocal.obterEstabelecimentos).toHaveBeenCalledWith({ idadeMaximaMs: 86400000 });
@@ -411,7 +435,9 @@ describe("confirmação de entrada", () => {
   });
 
   it("na saída, repassa a duração do checkout para o convite de feedback (RN-01/RN-07)", async () => {
-    const { agendarFeedback } = require("../../../screens/feedback/service/FeedbackNotificationService");
+    const {
+      agendarFeedback,
+    } = require("../../../screens/feedback/service/FeedbackNotificationService");
     Location.getCurrentPositionAsync.mockResolvedValue({ coords: POSICAO_REAL });
     VisitaService.checkin.mockResolvedValue({ id: "v1", entrada: new Date().toISOString() });
     VisitaService.checkout.mockResolvedValue({ id: "v1", duracaoMinutos: 12 });
@@ -527,10 +553,14 @@ describe("segundo plano com o app fechado", () => {
 
   it("faz o checkout mesmo quando a saída chega a um processo novo", async () => {
     const primeiro = carregarServico();
-    await primeiro.executarTask({ data: { eventType: Location.GeofencingEventType.Enter, region: REGIAO } });
+    await primeiro.executarTask({
+      data: { eventType: Location.GeofencingEventType.Enter, region: REGIAO },
+    });
     await jest.advanceTimersByTimeAsync(2 * 60 * 1000);
     expect(VisitaService.checkin).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing")).visita).toMatchObject({
+    expect(
+      JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing")).visita
+    ).toMatchObject({
       id: "v1",
       hospitalId: "hospital-1",
     });
@@ -538,7 +568,9 @@ describe("segundo plano com o app fechado", () => {
     // Duas horas depois, o SO entrega a saída a um processo recém-criado.
     processoEncerrado(2 * 60 * 60 * 1000);
     const segundo = carregarServico();
-    await segundo.executarTask({ data: { eventType: Location.GeofencingEventType.Exit, region: REGIAO } });
+    await segundo.executarTask({
+      data: { eventType: Location.GeofencingEventType.Exit, region: REGIAO },
+    });
     expect(VisitaService.checkout).not.toHaveBeenCalled();
 
     processoEncerrado(5 * 60 * 1000);
@@ -620,14 +652,18 @@ describe("falhas e casos de borda", () => {
     executarTask({ data: { eventType: Location.GeofencingEventType.Exit, region: REGIAO } });
 
   it("check-in sem internet fica na fila offline e guarda uma visita provisória", async () => {
-    VisitaService.checkin.mockRejectedValue(Object.assign(new Error("offline"), { enfileirado: true }));
+    VisitaService.checkin.mockRejectedValue(
+      Object.assign(new Error("offline"), { enfileirado: true })
+    );
     const { executarTask } = carregarServico();
 
     await entrar(executarTask);
     await jest.advanceTimersByTimeAsync(2 * 60 * 1000);
 
     expect(VisitaService.checkin).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing")).visita).toMatchObject({
+    expect(
+      JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing")).visita
+    ).toMatchObject({
       id: "provisoria:hospital-1",
       provisoria: true,
       hospitalId: "hospital-1",
@@ -692,14 +728,22 @@ describe("falhas e casos de borda", () => {
     await AsyncStorage.setItem(
       "@saude_monitor:geofencing",
       JSON.stringify({
-        visita: { id: "v1", hospitalId: "h1", entrada: "2026-11-24T10:00:00Z", origem: "GEOFENCE", regiao: { raio: 100 } },
+        visita: {
+          id: "v1",
+          hospitalId: "h1",
+          entrada: "2026-11-24T10:00:00Z",
+          origem: "GEOFENCE",
+          regiao: { raio: 100 },
+        },
         entradas: {},
         saidas: {},
       })
     );
 
     await sincronizarVisitaAtiva("v1", "2026-11-24T10:00:00Z", "h1", "GEOFENCE");
-    expect(JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing")).visita.regiao).toEqual({ raio: 100 });
+    expect(
+      JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing")).visita.regiao
+    ).toEqual({ raio: 100 });
 
     await sincronizarVisitaAtiva("v1", "2026-11-24T10:00:00Z", "h2", "GEOFENCE");
     const visita = JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing")).visita;
@@ -725,7 +769,8 @@ describe("falhas e casos de borda", () => {
     expect(mockRegistrarErro).toHaveBeenCalledTimes(1);
     expect(mockRegistrarErro).toHaveBeenCalledWith(
       expect.objectContaining({ status: 500 }),
-      "geofencing.entrada"
+      "geofencing.entrada",
+      expect.objectContaining({ etapa: "entrada", status: 500 })
     );
   });
 
@@ -746,10 +791,18 @@ describe("falhas e casos de borda", () => {
   });
 
   it("checkout sem internet encerra a visita localmente com a duração até a saída", async () => {
-    const { agendarFeedback } = require("../../../screens/feedback/service/FeedbackNotificationService");
-    VisitaService.checkout.mockRejectedValue(Object.assign(new Error("offline"), { enfileirado: true }));
+    const {
+      agendarFeedback,
+    } = require("../../../screens/feedback/service/FeedbackNotificationService");
+    VisitaService.checkout.mockRejectedValue(
+      Object.assign(new Error("offline"), { enfileirado: true })
+    );
     const { executarTask, sincronizarVisitaAtiva } = carregarServico();
-    await sincronizarVisitaAtiva("v9", new Date(Date.now() - 30 * 60 * 1000).toISOString(), "hospital-1");
+    await sincronizarVisitaAtiva(
+      "v9",
+      new Date(Date.now() - 30 * 60 * 1000).toISOString(),
+      "hospital-1"
+    );
 
     await sair(executarTask);
     await jest.advanceTimersByTimeAsync(5 * 60 * 1000);
@@ -762,7 +815,9 @@ describe("falhas e casos de borda", () => {
   });
 
   it("falha ao agendar o feedback é registrada e não impede encerrar a visita local", async () => {
-    const { agendarFeedback } = require("../../../screens/feedback/service/FeedbackNotificationService");
+    const {
+      agendarFeedback,
+    } = require("../../../screens/feedback/service/FeedbackNotificationService");
     agendarFeedback.mockRejectedValueOnce(new Error("disco cheio"));
     VisitaService.checkout.mockResolvedValue({ id: "v9", duracaoMinutos: 20 });
     const { executarTask, sincronizarVisitaAtiva } = carregarServico();
@@ -787,13 +842,17 @@ describe("falhas e casos de borda", () => {
     await jest.advanceTimersByTimeAsync(5 * 60 * 1000);
 
     expect(VisitaService.checkout).toHaveBeenCalledWith("v9", { ocorridoEm: expect.any(String) });
-    expect(JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing")).visita).toMatchObject({
+    expect(
+      JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing")).visita
+    ).toMatchObject({
       id: "v9",
     });
   });
 
   it("se o SO recusa o acompanhamento, a tarefa do evento ainda confirma a entrada", async () => {
-    Location.startLocationUpdatesAsync.mockRejectedValue(new Error("ForegroundServiceStartNotAllowed"));
+    Location.startLocationUpdatesAsync.mockRejectedValue(
+      new Error("ForegroundServiceStartNotAllowed")
+    );
     VisitaService.checkin.mockResolvedValue({ id: "v1" });
     const { executarTask } = carregarServico();
 
@@ -821,9 +880,9 @@ describe("falhas e casos de borda", () => {
     await executarAcompanhamento({ error: new Error("x") });
     await entrar(executarTask);
 
-    expect(JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing")).entradas).toHaveProperty(
-      "hospital-1"
-    );
+    expect(
+      JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing")).entradas
+    ).toHaveProperty("hospital-1");
   });
 
   it("sincronizar a mesma visita preserva hospital, entrada e origem já conhecidos", async () => {
@@ -859,7 +918,9 @@ describe("falhas e casos de borda", () => {
     await iniciarGeofencing();
 
     const [, regioes] = Location.startGeofencingAsync.mock.calls[0];
-    expect(regioes).toEqual([expect.objectContaining({ identifier: REGIAO_RECALCULO, radius: 2500 })]);
+    expect(regioes).toEqual([
+      expect.objectContaining({ identifier: REGIAO_RECALCULO, radius: 2500 }),
+    ]);
   });
 
   it("recálculo em segundo plano sem internet ainda registra uma região de recálculo curta", async () => {
@@ -867,11 +928,16 @@ describe("falhas e casos de borda", () => {
     const { executarTask, REGIAO_RECALCULO } = carregarServico();
 
     await executarTask({
-      data: { eventType: Location.GeofencingEventType.Exit, region: { identifier: REGIAO_RECALCULO } },
+      data: {
+        eventType: Location.GeofencingEventType.Exit,
+        region: { identifier: REGIAO_RECALCULO },
+      },
     });
 
     const [, regioes] = Location.startGeofencingAsync.mock.calls[0];
-    expect(regioes).toEqual([expect.objectContaining({ identifier: REGIAO_RECALCULO, radius: 500 })]);
+    expect(regioes).toEqual([
+      expect.objectContaining({ identifier: REGIAO_RECALCULO, radius: 500 }),
+    ]);
   });
 
   it("uma saída antiga do hospital A não encerra a visita nova no hospital B", async () => {
@@ -888,9 +954,13 @@ describe("falhas e casos de borda", () => {
     // Aos 2 min o check-in em B troca a visita guardada; aos 5 min vence a saída de A.
     await jest.advanceTimersByTimeAsync(5 * 60 * 1000);
 
-    expect(VisitaService.checkin).toHaveBeenCalledWith(expect.objectContaining({ hospitalId: "hospital-B" }));
+    expect(VisitaService.checkin).toHaveBeenCalledWith(
+      expect.objectContaining({ hospitalId: "hospital-B" })
+    );
     expect(VisitaService.checkout).not.toHaveBeenCalled();
-    expect(JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing")).visita).toMatchObject({
+    expect(
+      JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing")).visita
+    ).toMatchObject({
       id: "vB",
       hospitalId: "hospital-B",
     });
@@ -941,12 +1011,18 @@ describe("falhas e casos de borda", () => {
     await jest.advanceTimersByTimeAsync(31 * 60 * 1000);
 
     expect(acompanhamentoLigado).toBe(false);
-    expect(JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing")).entradas).toEqual({});
+    expect(JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing")).entradas).toEqual(
+      {}
+    );
   });
 
   it("check-in que termina depois do logout não regrava a visita", async () => {
     let responder;
-    VisitaService.checkin.mockReturnValue(new Promise((r) => { responder = r; }));
+    VisitaService.checkin.mockReturnValue(
+      new Promise((r) => {
+        responder = r;
+      })
+    );
     const { executarTask, pararGeofencing } = carregarServico();
 
     await entrar(executarTask);
@@ -958,11 +1034,14 @@ describe("falhas e casos de borda", () => {
     expect(JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing")).visita).toBeNull();
   });
 
-  it("no iOS a explicação fala da opção \"Sempre\"", async () => {
+  it('no iOS a explicação fala da opção "Sempre"', async () => {
     const { Platform } = require("react-native");
     const original = Platform.OS;
     Platform.OS = "ios";
-    Location.getBackgroundPermissionsAsync.mockResolvedValue({ status: "denied", canAskAgain: true });
+    Location.getBackgroundPermissionsAsync.mockResolvedValue({
+      status: "denied",
+      canAskAgain: true,
+    });
     const alerta = jest
       .spyOn(Alert, "alert")
       .mockImplementation((_t, _m, _b, opcoes) => opcoes.onDismiss());
@@ -1022,7 +1101,8 @@ describe("sinal da visita em segundo plano (RN-06)", () => {
 
     await sincronizarVisitaAtiva("v1", null, "hospital-1");
 
-    const corpo = Location.startLocationUpdatesAsync.mock.calls.at(-1)[1].foregroundService.notificationBody;
+    const corpo =
+      Location.startLocationUpdatesAsync.mock.calls.at(-1)[1].foregroundService.notificationBody;
     expect(corpo).toBe("Visita em andamento. Registrando que você continua no hospital.");
   });
 
@@ -1117,18 +1197,23 @@ describe("sinal da visita em segundo plano (RN-06)", () => {
     console.warn.mockRestore();
   });
 
-  it.each([404, 409])("visita fechada no servidor (%i) é esquecida e o acompanhamento desliga", async (status) => {
-    VisitaService.heartbeat.mockRejectedValueOnce(Object.assign(new Error("fechada"), { status }));
-    const { sincronizarVisitaAtiva, enviarSinalDaVisita } = carregarServico();
-    await sincronizarVisitaAtiva("v1", null, "hospital-1");
+  it.each([404, 409])(
+    "visita fechada no servidor (%i) é esquecida e o acompanhamento desliga",
+    async (status) => {
+      VisitaService.heartbeat.mockRejectedValueOnce(
+        Object.assign(new Error("fechada"), { status })
+      );
+      const { sincronizarVisitaAtiva, enviarSinalDaVisita } = carregarServico();
+      await sincronizarVisitaAtiva("v1", null, "hospital-1");
 
-    await enviarSinalDaVisita(LEITURA);
+      await enviarSinalDaVisita(LEITURA);
 
-    const estado = JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing"));
-    expect(estado.visita).toBeNull();
-    expect(estado.sinal).toBeNull();
-    expect(acompanhamentoLigado).toBe(false);
-  });
+      const estado = JSON.parse(await AsyncStorage.getItem("@saude_monitor:geofencing"));
+      expect(estado.visita).toBeNull();
+      expect(estado.sinal).toBeNull();
+      expect(acompanhamentoLigado).toBe(false);
+    }
+  );
 
   it("pendência de saída durante a visita volta ao modo de leitura a cada 30 s", async () => {
     const { sincronizarVisitaAtiva, executarTask } = carregarServico();
@@ -1167,7 +1252,12 @@ describe("saída pela posição da leitura (teste de campo da rc.6, 21/10/2026)"
   // ~1,1 km ao norte do hospital: fora de qualquer região, mesmo com o erro da leitura.
   const LONGE = { latitude: HOSPITAL_LAT + 0.01, longitude: HOSPITAL_LON, accuracy: 50 };
   const NO_HOSPITAL = { latitude: HOSPITAL_LAT, longitude: HOSPITAL_LON, accuracy: 10 };
-  const REGIAO = { identifier: "hospital-1", latitude: HOSPITAL_LAT, longitude: HOSPITAL_LON, radius: 100 };
+  const REGIAO = {
+    identifier: "hospital-1",
+    latitude: HOSPITAL_LAT,
+    longitude: HOSPITAL_LON,
+    radius: 100,
+  };
 
   beforeEach(() => {
     permitirTudo();
@@ -1280,7 +1370,9 @@ describe("saída pela posição da leitura (teste de campo da rc.6, 21/10/2026)"
 
   it("leitura velha (posição em cache de antes) não decide a saída", async () => {
     const { executarAcompanhamento } = await comVisitaAberta();
-    const velha = { data: { locations: [{ coords: LONGE, timestamp: Date.now() - 20 * 60 * 1000 }] } };
+    const velha = {
+      data: { locations: [{ coords: LONGE, timestamp: Date.now() - 20 * 60 * 1000 }] },
+    };
 
     await executarAcompanhamento(velha);
     await jest.advanceTimersByTimeAsync(10 * 60 * 1000);
@@ -1290,7 +1382,12 @@ describe("saída pela posição da leitura (teste de campo da rc.6, 21/10/2026)"
 
   it("leitura anterior à entrada da visita não decide a saída", async () => {
     const servico = carregarServico();
-    await servico.sincronizarVisitaAtiva("v1", new Date(Date.now() + 60 * 1000).toISOString(), "hospital-1", "GEOFENCE");
+    await servico.sincronizarVisitaAtiva(
+      "v1",
+      new Date(Date.now() + 60 * 1000).toISOString(),
+      "hospital-1",
+      "GEOFENCE"
+    );
 
     await servico.executarAcompanhamento(leitura(LONGE));
     await jest.advanceTimersByTimeAsync(10 * 60 * 1000);
@@ -1309,7 +1406,9 @@ describe("saída pela posição da leitura (teste de campo da rc.6, 21/10/2026)"
   });
 
   it("o convite de feedback parte de agora, não do instante da saída (que já passou)", async () => {
-    const { agendarFeedback } = require("../../../screens/feedback/service/FeedbackNotificationService");
+    const {
+      agendarFeedback,
+    } = require("../../../screens/feedback/service/FeedbackNotificationService");
     const { executarAcompanhamento } = await comVisitaAberta();
 
     await executarAcompanhamento(leitura(LONGE));
@@ -1368,9 +1467,13 @@ describe("fila offline em segundo plano", () => {
     mockSincronizar.mockRejectedValue(new Error("disco"));
 
     await expect(
-      carregarServico().executarTask({ data: { eventType: Location.GeofencingEventType.Enter, region: REGIAO } })
+      carregarServico().executarTask({
+        data: { eventType: Location.GeofencingEventType.Enter, region: REGIAO },
+      })
     ).resolves.toBeUndefined();
-    await expect(carregarServico().executarAcompanhamento({ data: { locations: [] } })).resolves.toBeUndefined();
+    await expect(
+      carregarServico().executarAcompanhamento({ data: { locations: [] } })
+    ).resolves.toBeUndefined();
     expect(mockSincronizar).toHaveBeenCalledTimes(2);
   });
 
@@ -1386,7 +1489,10 @@ describe("fila offline em segundo plano", () => {
     const { executarTask, REGIAO_RECALCULO } = carregarServico();
 
     await executarTask({
-      data: { eventType: Location.GeofencingEventType.Exit, region: { identifier: REGIAO_RECALCULO } },
+      data: {
+        eventType: Location.GeofencingEventType.Exit,
+        region: { identifier: REGIAO_RECALCULO },
+      },
     });
 
     expect(ordem).toEqual(["recalculo", "fila"]);
@@ -1435,7 +1541,10 @@ describe("entrada guardada sem internet (teste de campo de 29/10/2026)", () => {
     jest.spyOn(console, "warn").mockImplementation(() => {});
     VisitaService.checkin.mockReset();
     VisitaService.checkin.mockRejectedValue(
-      Object.assign(new Error("offline"), { enfileirado: true, item: { chave: CHAVE_ENTRADA, ocorridoEm: ENTRADA_EM } })
+      Object.assign(new Error("offline"), {
+        enfileirado: true,
+        item: { chave: CHAVE_ENTRADA, ocorridoEm: ENTRADA_EM },
+      })
     );
     VisitaService.checkout.mockReset();
     VisitaService.heartbeat.mockReset();
@@ -1452,7 +1561,9 @@ describe("entrada guardada sem internet (teste de campo de 29/10/2026)", () => {
 
   async function entrarSemInternet() {
     const servico = carregarServico();
-    await servico.executarTask({ data: { eventType: Location.GeofencingEventType.Enter, region: REGIAO } });
+    await servico.executarTask({
+      data: { eventType: Location.GeofencingEventType.Enter, region: REGIAO },
+    });
     await jest.advanceTimersByTimeAsync(2 * 60 * 1000);
     return servico;
   }
@@ -1471,7 +1582,9 @@ describe("entrada guardada sem internet (teste de campo de 29/10/2026)", () => {
   });
 
   it("sem o item da fila, a provisória usa o agora como entrada", async () => {
-    VisitaService.checkin.mockRejectedValue(Object.assign(new Error("offline"), { enfileirado: true }));
+    VisitaService.checkin.mockRejectedValue(
+      Object.assign(new Error("offline"), { enfileirado: true })
+    );
     await entrarSemInternet();
 
     expect(await lerVisita()).toMatchObject({ chaveEntrada: null, entrada: expect.any(String) });
@@ -1481,9 +1594,9 @@ describe("entrada guardada sem internet (teste de campo de 29/10/2026)", () => {
     await entrarSemInternet();
 
     expect(acompanhamentoLigado).toBe(true);
-    expect(Location.startLocationUpdatesAsync.mock.calls.at(-1)[1].foregroundService.notificationBody).toContain(
-      "Visita em andamento"
-    );
+    expect(
+      Location.startLocationUpdatesAsync.mock.calls.at(-1)[1].foregroundService.notificationBody
+    ).toContain("Visita em andamento");
   });
 
   it("não manda sinal enquanto a visita só existe no aparelho", async () => {
@@ -1514,7 +1627,9 @@ describe("entrada guardada sem internet (teste de campo de 29/10/2026)", () => {
   it("a saída pela posição da leitura também vale para a visita provisória", async () => {
     CatalogoLocal.lerCopiaGuardada.mockResolvedValue([hospital("hospital-1", 100)]);
     const { executarAcompanhamento } = await entrarSemInternet();
-    const longe = [{ coords: { latitude: HOSPITAL_LAT + 0.05, longitude: HOSPITAL_LON, accuracy: 20 } }];
+    const longe = [
+      { coords: { latitude: HOSPITAL_LAT + 0.05, longitude: HOSPITAL_LON, accuracy: 20 } },
+    ];
 
     await executarAcompanhamento({ data: { locations: longe } });
     await jest.advanceTimersByTimeAsync(5 * 60 * 1000);
@@ -1566,16 +1681,34 @@ describe("entrada guardada sem internet (teste de campo de 29/10/2026)", () => {
     await executarAcompanhamento({ data: { locations: LEITURA } });
     const provisoria = await lerVisita();
 
-    await tratarEventoDaFila({ tipo: "entrada", chaveEntrada: CHAVE_ENTRADA, hospitalId: "hospital-1", visitaId: "v42" });
+    await tratarEventoDaFila({
+      tipo: "entrada",
+      chaveEntrada: CHAVE_ENTRADA,
+      hospitalId: "hospital-1",
+      visitaId: "v42",
+    });
 
-    expect(await lerVisita()).toMatchObject({ id: "v42", entrada: provisoria.entrada, regiao: provisoria.regiao });
+    expect(await lerVisita()).toMatchObject({
+      id: "v42",
+      entrada: provisoria.entrada,
+      regiao: provisoria.regiao,
+    });
   });
 
   it.each([
-    ["recusada", { tipo: "entradaRecusada", chaveEntrada: "checkin:hospital-1:1", hospitalId: "hospital-1" }],
+    [
+      "recusada",
+      { tipo: "entradaRecusada", chaveEntrada: "checkin:hospital-1:1", hospitalId: "hospital-1" },
+    ],
     [
       "entregue com a saída logo atrás",
-      { tipo: "entrada", chaveEntrada: "checkin:hospital-1:1", hospitalId: "hospital-1", visitaId: "v42", saidaPendente: true },
+      {
+        tipo: "entrada",
+        chaveEntrada: "checkin:hospital-1:1",
+        hospitalId: "hospital-1",
+        visitaId: "v42",
+        saidaPendente: true,
+      },
     ],
   ])("entrada %s esquece a visita provisória", async (_nome, evento) => {
     const { tratarEventoDaFila } = await entrarSemInternet();
@@ -1589,9 +1722,19 @@ describe("entrada guardada sem internet (teste de campo de 29/10/2026)", () => {
   it("evento de outra unidade ou desconhecido não mexe na visita", async () => {
     const { tratarEventoDaFila } = await entrarSemInternet();
 
-    await tratarEventoDaFila({ tipo: "entrada", chaveEntrada: "checkin:hospital-2:1", hospitalId: "hospital-2", visitaId: "v7" });
+    await tratarEventoDaFila({
+      tipo: "entrada",
+      chaveEntrada: "checkin:hospital-2:1",
+      hospitalId: "hospital-2",
+      visitaId: "v7",
+    });
     // Outra entrada na mesma unidade (visita anterior já encerrada): não é a desta provisória.
-    await tratarEventoDaFila({ tipo: "entrada", chaveEntrada: "checkin:hospital-1:0", hospitalId: "hospital-1", visitaId: "v6" });
+    await tratarEventoDaFila({
+      tipo: "entrada",
+      chaveEntrada: "checkin:hospital-1:0",
+      hospitalId: "hospital-1",
+      visitaId: "v6",
+    });
     await tratarEventoDaFila({ tipo: "outro", hospitalId: "hospital-1" });
     await tratarEventoDaFila(undefined);
 
@@ -1599,10 +1742,17 @@ describe("entrada guardada sem internet (teste de campo de 29/10/2026)", () => {
   });
 
   it("provisória sem chave da fila é reconhecida pela unidade", async () => {
-    VisitaService.checkin.mockRejectedValue(Object.assign(new Error("offline"), { enfileirado: true }));
+    VisitaService.checkin.mockRejectedValue(
+      Object.assign(new Error("offline"), { enfileirado: true })
+    );
     const { tratarEventoDaFila } = await entrarSemInternet();
 
-    await tratarEventoDaFila({ tipo: "entrada", chaveEntrada: "checkin:hospital-1:9", hospitalId: "hospital-1", visitaId: "v42" });
+    await tratarEventoDaFila({
+      tipo: "entrada",
+      chaveEntrada: "checkin:hospital-1:9",
+      hospitalId: "hospital-1",
+      visitaId: "v42",
+    });
 
     expect((await lerVisita()).id).toBe("v42");
   });
@@ -1617,11 +1767,18 @@ describe("entrada guardada sem internet (teste de campo de 29/10/2026)", () => {
   });
 
   it("saída entregue pela fila agenda o convite de feedback com a duração do servidor", async () => {
-    const { agendarFeedback } = require("../../../screens/feedback/service/FeedbackNotificationService");
+    const {
+      agendarFeedback,
+    } = require("../../../screens/feedback/service/FeedbackNotificationService");
     agendarFeedback.mockClear();
     const { tratarEventoDaFila } = carregarServico();
 
-    await tratarEventoDaFila({ tipo: "saida", hospitalId: "hospital-1", visitaId: "v42", duracaoMinutos: 25 });
+    await tratarEventoDaFila({
+      tipo: "saida",
+      hospitalId: "hospital-1",
+      visitaId: "v42",
+      duracaoMinutos: 25,
+    });
     await tratarEventoDaFila({ tipo: "saida", hospitalId: "hospital-1", visitaId: null });
 
     expect(agendarFeedback).toHaveBeenCalledTimes(1);
@@ -1631,11 +1788,17 @@ describe("entrada guardada sem internet (teste de campo de 29/10/2026)", () => {
   });
 
   it("falha ao agendar o feedback da saída entregue vai para o crash reporting", async () => {
-    const { agendarFeedback } = require("../../../screens/feedback/service/FeedbackNotificationService");
+    const {
+      agendarFeedback,
+    } = require("../../../screens/feedback/service/FeedbackNotificationService");
     const falha = new Error("notificação");
     agendarFeedback.mockRejectedValueOnce(falha);
 
-    await carregarServico().tratarEventoDaFila({ tipo: "saida", hospitalId: "hospital-1", visitaId: "v42" });
+    await carregarServico().tratarEventoDaFila({
+      tipo: "saida",
+      hospitalId: "hospital-1",
+      visitaId: "v42",
+    });
 
     expect(mockRegistrarErro).toHaveBeenCalledWith(falha, "geofencing.agendarFeedback");
   });
@@ -1706,7 +1869,10 @@ describe("horários com o app fechado (RN-01 e RN-03, teste de campo de 07/12/20
     jest.useFakeTimers();
     jest.setSystemTime(ENTROU_EM);
     Location.getCurrentPositionAsync.mockResolvedValue({ coords: POSICAO_REAL });
-    VisitaService.checkin.mockImplementation(async ({ ocorridoEm }) => ({ id: "v1", entrada: ocorridoEm }));
+    VisitaService.checkin.mockImplementation(async ({ ocorridoEm }) => ({
+      id: "v1",
+      entrada: ocorridoEm,
+    }));
     VisitaService.checkout.mockResolvedValue({ id: "v1", duracaoMinutos: 40 });
   });
 
@@ -1820,7 +1986,9 @@ describe("horários com o app fechado (RN-01 e RN-03, teste de campo de 07/12/20
 
     await jest.advanceTimersByTimeAsync(1000);
 
-    expect(VisitaService.checkout).toHaveBeenCalledWith("v1", { ocorridoEm: new Date(saiuEm).toISOString() });
+    expect(VisitaService.checkout).toHaveBeenCalledWith("v1", {
+      ocorridoEm: new Date(saiuEm).toISOString(),
+    });
   });
 
   it("com o serviço recusado, voltar antes dos 5 minutos cancela o checkout", async () => {

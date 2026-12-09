@@ -343,7 +343,10 @@ async function confirmarEntrada(hospitalId, desde = Date.now(), gatilho = "desco
   const minhaGeracao = geracao;
   const posicao = await posicaoAtual();
   if (!posicao) {
-    registrarDiagnostico("entrada.adiadaSemPosicao", { gatilho, desdeEntradaSegundos: segundosDesde(desde) });
+    registrarDiagnostico("entrada.adiadaSemPosicao", {
+      gatilho,
+      desdeEntradaSegundos: segundosDesde(desde),
+    });
     // eslint-disable-next-line no-console
     console.warn(
       "GeofencingTaskService: entrada adiada — sem posição do aparelho para validar o geofence"
@@ -360,7 +363,9 @@ async function confirmarEntrada(hospitalId, desde = Date.now(), gatilho = "desco
       posicao,
       ocorridoEm: new Date(desde).toISOString(),
     });
-    avisarConfirmacao("entrada", desde, TOLERANCIA_ENTRADA_MS, gatilho, { criada: Boolean(resposta?.criado) });
+    avisarConfirmacao("entrada", desde, TOLERANCIA_ENTRADA_MS, gatilho, {
+      criada: Boolean(resposta?.criado),
+    });
     if (resposta?.id && minhaGeracao === geracao) {
       await alterarEstado((estado) => {
         estado.visita = {
@@ -417,7 +422,12 @@ async function confirmarEntrada(hospitalId, desde = Date.now(), gatilho = "desco
     if (erro?.status !== 409) {
       // eslint-disable-next-line no-console
       console.warn("GeofencingTaskService: falha ao confirmar entrada", erro?.message);
-      registrarErro(erro, "geofencing.entrada");
+      registrarErro(erro, "geofencing.entrada", {
+        etapa: "entrada",
+        status: erro?.status ?? null,
+        codigo: erro?.code ?? null,
+        idadeSegundos: Math.round((Date.now() - desde) / 1000),
+      });
     }
   }
   return false;
@@ -488,7 +498,12 @@ async function confirmarSaida(hospitalId, desde, gatilho = "desconhecido") {
 
     // eslint-disable-next-line no-console
     console.warn("GeofencingTaskService: falha ao confirmar saída", erro?.message);
-    registrarErro(erro, "geofencing.saida");
+    registrarErro(erro, "geofencing.saida", {
+      etapa: "saida",
+      status: erro?.status ?? null,
+      codigo: erro?.code ?? null,
+      idadeSegundos: Math.round((Date.now() - new Date(saidaEm).getTime()) / 1000),
+    });
   }
 }
 
@@ -591,9 +606,14 @@ definirObservador(tratarEventoDaFila);
 export async function processarPendencias(agora = Date.now(), gatilho = "desconhecido") {
   const vencidas = await alterarEstado((estado) => {
     // A entrada provisória que a fila não entregou em 24h já saiu dela: não há mais visita.
-    const entradaProvisoria = estado.visita?.provisoria ? new Date(estado.visita.entrada).getTime() : null;
+    const entradaProvisoria = estado.visita?.provisoria
+      ? new Date(estado.visita.entrada).getTime()
+      : null;
     const idadeProvisoria = agora - entradaProvisoria;
-    if (entradaProvisoria !== null && (Number.isNaN(idadeProvisoria) || idadeProvisoria >= VALIDADE_FILA_MS)) {
+    if (
+      entradaProvisoria !== null &&
+      (Number.isNaN(idadeProvisoria) || idadeProvisoria >= VALIDADE_FILA_MS)
+    ) {
       estado.visita = null;
     }
     const saidas = Object.keys(estado.saidas).filter(
@@ -613,7 +633,8 @@ export async function processarPendencias(agora = Date.now(), gatilho = "desconh
   // anterior antes de abrir a nova. Uma de cada vez, encadeadas: em paralelo, duas saídas
   // leriam o mesmo estado e uma apagaria o que a outra gravou.
   await vencidas.saidas.reduce(
-    (anterior, { hospitalId, desde }) => anterior.then(() => confirmarSaida(hospitalId, desde, gatilho)),
+    (anterior, { hospitalId, desde }) =>
+      anterior.then(() => confirmarSaida(hospitalId, desde, gatilho)),
     Promise.resolve()
   );
   for (const { hospitalId, desde } of vencidas.entradas) {
@@ -689,7 +710,11 @@ async function ajustarAcompanhamentoEmSerie() {
     // pendência — com atraso, mas sem perder o evento, que está salvo no estado.
     // eslint-disable-next-line no-console
     console.warn("GeofencingTaskService: acompanhamento indisponível", erro?.message);
-    registrarDiagnostico("acompanhamento.recusado", { modo, codigo: erro?.code ?? null, mensagem: erro?.message });
+    registrarDiagnostico("acompanhamento.recusado", {
+      modo,
+      codigo: erro?.code ?? null,
+      mensagem: erro?.message,
+    });
     registrarErro(erro, "geofencing.acompanhamento");
   }
 }
@@ -771,7 +796,9 @@ export async function esperarPendenciasNaTarefa(inicio = Date.now()) {
   const limite = inicio + LIMITE_ESPERA_NA_TAREFA_MS;
   let processou = false;
   for (;;) {
-    const ligado = await Location.hasStartedLocationUpdatesAsync(ACOMPANHAMENTO_TASK).catch(() => false);
+    const ligado = await Location.hasStartedLocationUpdatesAsync(ACOMPANHAMENTO_TASK).catch(
+      () => false
+    );
     const vencimento = ligado ? null : proximoVencimento(await lerEstado());
     if (vencimento === null) {
       return;
@@ -782,7 +809,9 @@ export async function esperarPendenciasNaTarefa(inicio = Date.now()) {
       espera = INTERVALO_NOVA_TENTATIVA_MS;
     }
     if (agora + espera > limite) {
-      registrarDiagnostico("tarefa.limiteDeEspera", { pendenteHaSegundos: segundosDesde(vencimento, agora) });
+      registrarDiagnostico("tarefa.limiteDeEspera", {
+        pendenteHaSegundos: segundosDesde(vencimento, agora),
+      });
       return;
     }
     registrarDiagnostico("tarefa.esperando", { esperaSegundos: Math.round(espera / 1000) });
@@ -858,7 +887,10 @@ export async function enviarSinalDaVisita(locations, agora = Date.now()) {
     await VisitaService.heartbeat(reserva.visitaId, posicao);
     registrarDiagnostico("sinal.enviado", { comPosicao: Boolean(posicao) });
   } catch (error) {
-    registrarDiagnostico("sinal.falhou", { status: error?.status ?? null, codigo: error?.code ?? null });
+    registrarDiagnostico("sinal.falhou", {
+      status: error?.status ?? null,
+      codigo: error?.code ?? null,
+    });
     if (error?.status === 404 || error?.status === 409) {
       // A visita já não está aberta no servidor (checkout em outro aparelho, expiração):
       // esquecê-la aqui desliga o acompanhamento e a notificação fixa.
@@ -1164,7 +1196,11 @@ export async function iniciarGeofencing({ interativo = true } = {}) {
     return;
   }
 
-  registrarDiagnostico("geofencing.iniciado", { interativo, regioes: regioes.length, semLista: lista === null });
+  registrarDiagnostico("geofencing.iniciado", {
+    interativo,
+    regioes: regioes.length,
+    semLista: lista === null,
+  });
   await Location.startGeofencingAsync(GEOFENCING_TASK, [
     ...regioes.map(({ distancia: _distancia, ...regiao }) => regiao),
     {
@@ -1200,7 +1236,8 @@ export async function sincronizarVisitaAtiva(
     const atual = estado.visita;
     // A visita que o servidor devolve pode ser a provisória já entregue pela fila.
     const mesmaVisita =
-      atual?.id === visitaId || (atual?.provisoria && hospitalId && atual.hospitalId === hospitalId);
+      atual?.id === visitaId ||
+      (atual?.provisoria && hospitalId && atual.hospitalId === hospitalId);
     const anterior = mesmaVisita ? atual : null;
     if (!anterior) {
       // Visita nova (ex.: check-in manual): saídas pendentes eram da visita anterior.
