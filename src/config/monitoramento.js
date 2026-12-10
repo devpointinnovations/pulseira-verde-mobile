@@ -229,7 +229,8 @@ export function iniciarMonitoramento({
     // Só erros: tracing e profiling gastam cota e mandam dados de navegação à toa.
     tracesSampleRate: 0,
     enableAutoPerformanceTracing: false,
-    maxBreadcrumbs: 50,
+    // Mais migalhas: o geofencing em segundo plano gera uma etapa por evento antes do erro.
+    maxBreadcrumbs: 100,
     beforeSend: limparEvento,
     beforeBreadcrumb: limparBreadcrumb,
     onReady: instalarLimpezaNativa,
@@ -284,7 +285,7 @@ function ehErroEsperado(erro) {
  * segundo plano (geofencing, sinal da visita, agendamento do feedback). `local` diz de
  * onde veio, para filtrar no painel. Nunca lança: monitorar não pode quebrar o fluxo.
  */
-export function registrarErro(erro, local) {
+export function registrarErro(erro, local, contexto) {
   if (!ativo) {
     return;
   }
@@ -303,10 +304,34 @@ export function registrarErro(erro, local) {
     return;
   }
   try {
-    Sentry.captureException(erro, local ? { tags: { local } } : undefined);
+    const opcoes = {};
+    if (local) {
+      opcoes.tags = { local };
+    }
+    const extra = contextoDoErro(contexto);
+    if (extra) {
+      opcoes.extra = extra;
+    }
+    Sentry.captureException(erro, Object.keys(opcoes).length ? opcoes : undefined);
   } catch {
     // O SDK indisponível não pode derrubar o geofencing.
   }
+}
+
+// Lista fechada: o contexto do erro nunca leva hospitalId, coordenada nem outro dado livre.
+const CAMPOS_DE_CONTEXTO = ["etapa", "status", "codigo", "idadeSegundos"];
+
+function contextoDoErro(contexto) {
+  if (!contexto) {
+    return undefined;
+  }
+  const extra = {};
+  for (const campo of CAMPOS_DE_CONTEXTO) {
+    if (contexto[campo] !== undefined) {
+      extra[campo] = limparValor(contexto[campo], 0);
+    }
+  }
+  return Object.keys(extra).length ? extra : undefined;
 }
 
 /** Cópia de `dados` sem dado pessoal, com a mesma limpeza dos eventos do Sentry. */
